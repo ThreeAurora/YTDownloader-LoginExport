@@ -24,7 +24,17 @@
 | --- | --- | --- |
 | `src/renderer.js` | ①不再在紧凑模式下隐藏 webm(opus) 音频条目；②无显式音频偏好时默认 `standaloneAudioPref="opus"`（显式选择仍优先） | 上游 v4 已改用评分制选优（bitrate 权重≈体积优先、语言优先级保留），魔改只补「默认 opus + opus 条目不隐藏」两点，其余沿用上游引擎 |
 
-## 三、魔改标识与维护策略
+## 三、修复「打开文件」只定位不打开
+
+| 文件 | 改动 | 目的 |
+| --- | --- | --- |
+| `main.js` | 新增 `openFileWithFallback()`；`show-file` 的 `ipcMain.on` / `ipcMain.handle` 两处由 `shell.showItemInFolder`（定位）改为 `shell.openPath`（真打开），失败时回退定位 | 修复上游命名与实现不一致的 bug |
+
+- **上游问题**：`show-file` 通道被复用在 4 处（`src/history_ui.js:184` 历史记录「打开」、`src/renderer.js:3743` 下载完成「打开」、`src/compressor.js:185` 压缩完成「点击以打开」、`src/renderer.js:3756` 桌面通知点击），按钮文案为「打开」/「Open」（`translations/*.json` 的 `open` / `openFile`），实现却调 `shell.showItemInFolder()`——只打开文件管理器并选中文件，不打开文件本身。全工程无任何用 `openPath` 打开文件的路径（`open-folder` 仅用于打开目录）。
+- **修复语义**：`shell.openPath(path)` 返回 `Promise<string>`，成功为空字符串、失败为错误描述；失败时退回 `showItemInFolder`，保证「至少能找到文件位置」，不改变原有兜底体验。
+- **牵连说明**：此前该缺陷造成「用系统文件管理器还是第三方文件管理器打开」的表现差异被误判为第三方文件管理器（Directory Opus）接管所致，实为本处 API 用错；修复后动作语义才与文案一致。
+
+## 四、魔改标识与维护策略
 
 | 文件 | 改动 | 目的 |
 | --- | --- | --- |
@@ -33,14 +43,15 @@
 | `main.js` | 主/副窗口标题固定「YTDownloader魔改by简单」，拦截 `page-title-updated` | 魔改标识 |
 | `main.js` | `triggerUpdateCheck()` 开头直接 return（自动更新整体关闭，含手动检查入口） | 防止上游版本覆盖魔改 |
 
-## 四、运行时附带（非魔改）
+## 五、运行时附带（非魔改）
 
 - `ffmpeg/`、`node.exe`、`node_modules/`（yt-dlp-wrap-plus 2.5.0 等）为安装目录运行时本体，随防丢仓入库。
 - 上游仓库根的 `patch-snap.js`（snap 构建补丁，满足 package.json 的 postinstall 钩子）随仓保留，Windows 上空跑。
 
-## 五、会话事件归档说明
+## 六、会话事件归档说明
 
 - **DSH 会话**（`session-915627f2`，2026-08-19 14:56–17:32）：30 次编辑/写入全部命中 `E:\YTDownloader\resources\app\`，即 v3.22.0 版魔改；事件流水见仓库迁移档案 `events_dsh.jsonl`。
   - 唯一例外目标：`E:\DSSpace\.ytdlp-temp\probe_edge_cookies.py`（1 次写入，rookiepy 探测 Edge cookies 的临时探针脚本，位于项目目录外，不入库）。
 - **Claude 会话**（`3a604718`）：对 `E:\YTDownloader`、`yt-dlp-wrap-plus` 目录的 4 次 Bash 勘察，**无 Edit/Write 事件**，不产生提交。
 - **v4 升级与重移植**（2026-09-02）：由 AI 直接对照上游 main 执行（覆盖同步 → 魔改重移植 → 依赖同步 → 启动冒烟），无对应会话编辑事件；修复链前半段（`yt-dlp-ChromeCookieUnlock` 插件试验、`yt-dlp.conf` 配置）均为 `%USERPROFILE%\.ytDownloader\` 下的配置操作，不涉及仓库源码。
+- **「打开文件」修复**（2026-09-18）：起因是排查「目录管理器接管」问题，`main.js` 的 `show-file` 语义纠偏；编辑集中在 `resources/app/main.js`、`resources/app/html/mod_notes.html`、`UPSTREAM_CHANGES.md`。

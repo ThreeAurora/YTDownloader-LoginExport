@@ -24,7 +24,17 @@
 | --- | --- | --- |
 | `src/renderer.js` | ① webm (opus) audio entries are no longer hidden in compact mode; ② with no explicit audio preference, `standaloneAudioPref` defaults to `"opus"` (an explicit choice still wins) | Upstream v4 already scores audio formats (bitrate weight ≈ size priority, language priority kept); the mod only adds "default to opus + never hide opus entries", everything else follows the upstream engine |
 
-## 3. Mod branding & maintenance policy
+## 3. Fix: "Open file" only revealed the file instead of opening it
+
+| File | Change | Purpose |
+| --- | --- | --- |
+| `main.js` | Added `openFileWithFallback()`; both `show-file` handlers (`ipcMain.on` / `ipcMain.handle`) switched from `shell.showItemInFolder` (reveal) to `shell.openPath` (actually open), falling back to reveal on failure | Fixes an upstream mismatch between the label and the implementation |
+
+- **Upstream problem**: the `show-file` channel is reused in 4 places (`src/history_ui.js:184` history "Open", `src/renderer.js:3743` completed-download "Open", `src/compressor.js:185` compression "click to open", `src/renderer.js:3756` desktop-notification click). The button labels say "Open" (`open` / `openFile` in `translations/*.json`), yet the implementation calls `shell.showItemInFolder()` — it opens a file manager and selects the file without opening the file itself. No code path opens a file via `openPath` (`open-folder` only handles directories).
+- **Fixed semantics**: `shell.openPath(path)` returns `Promise<string>` — empty on success, an error description on failure. On failure it falls back to `showItemInFolder`, preserving the original "at least you can find the file" behaviour.
+- **Side note**: this defect previously made it look as if a third-party file manager (Directory Opus) had hijacked the action; it was in fact a wrong API call here. Only after the fix do the action and the label agree.
+
+## 4. Mod branding & maintenance policy
 
 | File | Change | Purpose |
 | --- | --- | --- |
@@ -33,14 +43,15 @@
 | `main.js` | Main/secondary window titles fixed to "YTDownloader魔改by简单", intercepting `page-title-updated` | Mod branding |
 | `main.js` | `triggerUpdateCheck()` returns immediately (auto-update fully off, including the manual check entry) | Auto-update off, so upstream releases cannot overwrite the modifications |
 
-## 4. Runtime add-ons (not modifications)
+## 5. Runtime add-ons (not modifications)
 
 - `ffmpeg/`, `node.exe`, `node_modules/` (yt-dlp-wrap-plus 2.5.0 etc.) are the installed app's runtime, committed for loss-proofing.
 - Upstream's root-level `patch-snap.js` (a snap-build patch satisfying the package.json postinstall hook) is kept in the repository; it no-ops on Windows.
 
-## 5. Session event archive notes
+## 6. Session event archive notes
 
 - **DSH session** (`session-915627f2`, 2026-08-19 14:56–17:32): all 30 edit/write events hit `E:\YTDownloader\resources\app\` — exactly the v3.22.0 modifications; the event stream is in the repository migration archive `events_dsh.jsonl`.
   - Sole exception target: `E:\DSSpace\.ytdlp-temp\probe_edge_cookies.py` (1 write — a throwaway probe script using rookiepy to read Edge cookies, outside the project directory, not committed).
 - **Claude session** (`3a604718`): 4 Bash reconnaissance passes over `E:\YTDownloader` and `yt-dlp-wrap-plus`, **no Edit/Write events**, no commits produced.
 - **v4 upgrade & re-port** (2026-09-02): performed directly by AI against upstream main (overlay sync → modification re-port → dependency sync → launch smoke test); no session edit events correspond to it. The first half of the fix chain (the `yt-dlp-ChromeCookieUnlock` plugin trial, the `yt-dlp.conf` setup) were configuration operations under `%USERPROFILE%\.ytDownloader\`, touching no repository source.
+- **"Open file" fix** (2026-09-18): triggered by an investigation into an alleged "file-manager hijack"; the `show-file` semantics in `main.js` were corrected. Edits touched `resources/app/main.js`, `resources/app/html/mod_notes.html`, and `UPSTREAM_CHANGES.md`.

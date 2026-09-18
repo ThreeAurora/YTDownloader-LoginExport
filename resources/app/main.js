@@ -362,17 +362,30 @@ function registerIpcHandlers() {
 		event.sender.send("version", app.getVersion());
 	});
 
+	// [魔改] 用关联程序打开文件；若系统返回错误信息（无关联程序等），
+	// 退回到「定位文件」以保证用户至少能找到文件位置。
+	async function openFileWithFallback(fullPath) {
+		const errorMsg = await shell.openPath(fullPath);
+		if (errorMsg) {
+			shell.showItemInFolder(fullPath);
+			return { opened: false, error: errorMsg };
+		}
+		return { opened: true };
+	}
+
+	// [魔改] 上游实现是 shell.showItemInFolder（定位），与按钮文案「打开」不符。
+	// 改为 shell.openPath 真正打开文件，与 downloadDir 缺失时的 open-folder 行为保持一致。
 	ipcMain.on("show-file", async (_event, fullPath) => {
 		try {
 			await fs.stat(fullPath);
-			shell.showItemInFolder(fullPath);
+			openFileWithFallback(fullPath);
 		} catch (error) { }
 	});
 
 	ipcMain.handle("show-file", async (_event, fullPath) => {
 		try {
 			await fs.stat(fullPath);
-			shell.showItemInFolder(fullPath);
+			await openFileWithFallback(fullPath);
 
 			return { success: true };
 		} catch (error) {
