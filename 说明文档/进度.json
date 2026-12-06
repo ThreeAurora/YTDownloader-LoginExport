@@ -37,9 +37,9 @@
     {
       "编号": "P5",
       "名称": "推送 origin",
-      "状态": "进行中",
-      "说明": "本地提交后推送 ThreeAurora/YTDownloader-LoginExport，并打 tag v4.2.1-m1",
-      "证据": "",
+      "状态": "完成",
+      "说明": "已推送 ThreeAurora/YTDownloader-LoginExport，main=5dffba4，tag v4.2.1-m1",
+      "证据": "origin/main 5dffba4",
       "更新": "2026-12-06"
     }
   ]
