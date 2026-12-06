@@ -18,12 +18,69 @@ const DownloadHistory = require("./src/history");
 const { platform, homedir } = require("os");
 
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
+
+if (process.platform === "darwin") {
+	const userDenoBin = path.join(homedir(), ".deno", "bin");
+	const macPaths = ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", "/usr/local/sbin", userDenoBin];
+	const current = (process.env.PATH || "").split(":");
+	process.env.PATH = [...new Set([...macPaths, ...current])].filter(Boolean).join(":");
+}
 autoUpdater.autoDownload = false;
 autoUpdater.allowDowngrade = true;
 autoUpdater.autoInstallOnAppQuit = true;
 
+const isTestEnv = process.env.NODE_ENV === "test" || process.argv.includes("--is-test") || process.env.YTDOWNLOADER_TEST === "true";
+
+if (isTestEnv) {
+	app.commandLine.appendSwitch("disable-renderer-backgrounding");
+	app.commandLine.appendSwitch("disable-background-timer-throttling");
+	app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+	app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
+}
+
 const USER_DATA_PATH = app.getPath("userData");
 const CONFIG_FILE_PATH = path.join(USER_DATA_PATH, "ytdownloader.json");
+
+const mainLogs = [];
+const origMainConsole = { log: console.log, warn: console.warn, error: console.error };
+
+function formatMainLogArg(arg) {
+	if (arg instanceof Error) {
+		return arg.stack || `${arg.name}: ${arg.message}`;
+	}
+	if (typeof arg === "object" && arg !== null) {
+		try {
+			const str = JSON.stringify(arg);
+			return str.length > 1500 ? str.slice(0, 1500) + "... [truncated]" : str;
+		} catch (_) {
+			return String(arg);
+		}
+	}
+	if (typeof arg === "string") {
+		return arg.length > 2000 ? arg.slice(0, 2000) + "... [truncated]" : arg;
+	}
+	return String(arg);
+}
+["log", "warn", "error"].forEach((level) => {
+	console[level] = (...args) => {
+		origMainConsole[level](...args);
+		try {
+			const message = args.map(formatMainLogArg).join(" ");
+			const entry = {
+			time: new Date().toLocaleTimeString(),
+			level,
+			source: "main",
+			message,
+		};
+			mainLogs.push(entry);
+		if (mainLogs.length > 100) mainLogs.shift();
+		if (appState?.mainWindow && !appState.mainWindow.isDestroyed()) {
+			appState.mainWindow.webContents.send("main-log-entry", entry);
+		}
+	} catch (_) {
+		}
+	};
+});
 
 const appState = {
 	/** @type {BrowserWindow | null} */
@@ -49,7 +106,6 @@ const appState = {
 	registeredHotkeyAccelerator: null,
 };
 
-const isTestEnv = process.env.NODE_ENV === "test" || process.argv.includes("--is-test") || process.env.YTDOWNLOADER_TEST === "true";
 const gotTheLock = isTestEnv ? true : app.requestSingleInstanceLock();
 
 if (!gotTheLock) {
@@ -101,7 +157,7 @@ async function initialize() {
 	createWindow();
 
 	if (process.platform === "win32") {
-		app.setAppUserModelId(app.name);
+		app.setAppUserModelId("io.github.aandrew_me.ytdn");
 	}
 }
 
@@ -110,17 +166,22 @@ function createWindow() {
 
 	appState.mainWindow = new BrowserWindow({
 		...bounds,
+		x: isTestEnv ? -10000 : bounds.x,
+		y: isTestEnv ? -10000 : bounds.y,
 		minWidth: 680,
 		minHeight: 500,
 		autoHideMenuBar: true,
-		show: false,
-		icon: path.join(__dirname, "/assets/images/icon.png"),
+		show: isTestEnv ? true : false,
+		skipTaskbar: isTestEnv ? true : false,
+		opacity: isTestEnv ? 0 : 1,
+		icon: path.join(__dirname, process.platform === "win32" ? "resources/icon.ico" : "assets/images/icon.png"),
 		webPreferences: {
 			nodeIntegration: false,
 			contextIsolation: true,
 			sandbox: false,
 			preload: path.join(__dirname, "preload.js"),
 			spellcheck: false,
+			backgroundThrottling: false,
 		},
 	});
 
@@ -136,15 +197,14 @@ function createWindow() {
 	appState.mainWindow.once("ready-to-show", () => {
 		if (!isTestEnv) {
 			appState.mainWindow.show();
-		}
-
-		if (appState.config.isMaximized) {
-			appState.mainWindow.maximize();
+			if (appState.config.isMaximized) {
+				appState.mainWindow.maximize();
+			}
 		}
 	});
 
 	const saveBounds = () => {
-		if (appState.mainWindow && !appState.mainWindow.isMaximized()) {
+		if (!isTestEnv && appState.mainWindow && !appState.mainWindow.isMaximized()) {
 			appState.config.bounds = appState.mainWindow.getBounds();
 		}
 	};
@@ -182,6 +242,10 @@ function createSecondaryWindow(file) {
 		parent: appState.mainWindow,
 		modal: true,
 		show: false,
+		x: isTestEnv ? -10000 : undefined,
+		y: isTestEnv ? -10000 : undefined,
+		skipTaskbar: isTestEnv ? true : false,
+		opacity: isTestEnv ? 0 : 1,
 		webPreferences: {
 			nodeIntegration: false,
 			contextIsolation: true,
@@ -204,7 +268,9 @@ function createSecondaryWindow(file) {
 	appState.secondaryWindow.loadFile(file);
 	appState.secondaryWindow.setMenu(null);
 	appState.secondaryWindow.once("ready-to-show", () => {
-		appState.secondaryWindow.show();
+		if (!isTestEnv) {
+			appState.secondaryWindow.show();
+		}
 	});
 
 	appState.secondaryWindow.on("closed", () => {
@@ -240,7 +306,7 @@ function createTray() {
 		{
 			label: i18n("pasteVideoLink"),
 			click: async () => {
-				const text = clipboard.readText();
+				const text = await clipboard.readText();
 
 				appState.mainWindow?.show();
 				if (app.dock) app.dock.show();
@@ -304,6 +370,7 @@ function configureAutoUpdaterChannel(channel = "stable") {
 }
 
 function registerIpcHandlers() {
+	ipcMain.handle("get-main-logs", () => mainLogs);
 	ipcMain.on("autoUpdate", (_event, status) => {
 		appState.autoUpdateEnabled = status;
 
@@ -374,7 +441,7 @@ function registerIpcHandlers() {
 	}
 
 	// [魔改] 上游实现是 shell.showItemInFolder（定位），与按钮文案「打开」不符。
-	// 改为 shell.openPath 真正打开文件，与 downloadDir 缺失时的 open-folder 行为保持一致。
+	// 改为 shell.openPath 真正打开文件，与 open-folder 的行为保持一致。
 	ipcMain.on("show-file", async (_event, fullPath) => {
 		try {
 			await fs.stat(fullPath);
@@ -442,11 +509,12 @@ function registerIpcHandlers() {
 		app.quit();
 	});
 
-	ipcMain.on("select-location-main", async () => {
+	ipcMain.on("select-location-main", async (_event, currentDir) => {
 		if (!appState.mainWindow) return;
+		const defaultPath = (typeof currentDir === "string" && currentDir) || app.getPath("downloads");
 		const { canceled, filePaths } = await dialog.showOpenDialog(
 			appState.mainWindow,
-			{ properties: ["openDirectory"] },
+			{ defaultPath, properties: ["openDirectory"] },
 		);
 		if (!canceled && filePaths.length > 0) {
 			appState.mainWindow.webContents.send("downloadPath", filePaths);
@@ -456,9 +524,10 @@ function registerIpcHandlers() {
 	ipcMain.on("select-location-secondary", async (event) => {
 		const targetWindow = appState.secondaryWindow || appState.mainWindow || (event && event.sender && BrowserWindow.fromWebContents(event.sender));
 		if (!targetWindow || targetWindow.isDestroyed()) return;
+		const defaultPath = appState.config.downloadPath || app.getPath("downloads");
 		const { canceled, filePaths } = await dialog.showOpenDialog(
 			targetWindow,
-			{ properties: ["openDirectory"] },
+			{ defaultPath, properties: ["openDirectory"] },
 		);
 		if (!canceled && filePaths.length > 0 && !targetWindow.isDestroyed()) {
 			targetWindow.webContents.send(
@@ -470,9 +539,10 @@ function registerIpcHandlers() {
 
 	ipcMain.on("get-directory", async () => {
 		if (!appState.mainWindow) return;
+		const defaultPath = appState.config.downloadPath || app.getPath("downloads");
 		const { canceled, filePaths } = await dialog.showOpenDialog(
 			appState.mainWindow,
-			{ properties: ["openDirectory"] },
+			{ defaultPath, properties: ["openDirectory"] },
 		);
 		if (!canceled && filePaths.length > 0) {
 			appState.mainWindow.webContents.send("directory-path", filePaths);
@@ -482,9 +552,11 @@ function registerIpcHandlers() {
 	ipcMain.handle("select-ytdlp-file", async () => {
 		if (!appState.mainWindow) return null;
 		const isWin = process.platform === "win32";
+		const defaultPath = app.getPath("downloads");
 		const { canceled, filePaths } = await dialog.showOpenDialog(
 			appState.mainWindow,
 			{
+				defaultPath,
 				properties: ["openFile"],
 				filters: [
 					{
@@ -501,9 +573,30 @@ function registerIpcHandlers() {
 		return null;
 	});
 
+	ipcMain.handle("clipboard-read-text", async () => {
+		try {
+			return (await clipboard.readText()) || "";
+		} catch (error) {
+			console.error("Failed to read clipboard:", error);
+			return "";
+		}
+	});
+
+	ipcMain.handle("clipboard-write-text", async (_event, text) => {
+		try {
+			await clipboard.writeText(text || "");
+			return true;
+		} catch (error) {
+			console.error("Failed to write clipboard:", error);
+			return false;
+		}
+	});
+
 	ipcMain.handle("get-cookies-path", () => {
 		return path.join(USER_DATA_PATH, "cookies.txt");
 	});
+
+	ipcMain.handle("open-youtube-login", () => openLoginWindowAndWait());
 
 	ipcMain.on("useTray", (_event, enabled) => {
 		appState.trayEnabled = enabled;
@@ -527,7 +620,8 @@ function registerIpcHandlers() {
 
 		try {
 			globalShortcut.register(accelerator, async () => {
-				const text = clipboard.readText().trim();
+				const rawText = await clipboard.readText();
+				const text = (rawText || "").trim();
 				if (!appState.mainWindow || appState.mainWindow.isDestroyed()) return;
 
 				if (appState.mainWindow.isMinimized()) appState.mainWindow.restore();
@@ -570,7 +664,7 @@ function registerIpcHandlers() {
 			message: message,
 			buttons: ["Ok", i18n("clickToCopy")],
 		});
-		if (response === 1) clipboard.writeText(message);
+		if (response === 1) await clipboard.writeText(message);
 	});
 
 	ipcMain.handle("show-confirm-dialog", async (event, options = {}) => {
@@ -594,7 +688,7 @@ function registerIpcHandlers() {
 	});
 
 	ipcMain.handle("get-system-locale", async (_event) => {
-		return app.getSystemLocale();
+		return isTestEnv ? "en" : app.getSystemLocale();
 	});
 
 	ipcMain.handle("get-translation", (_event, locale) => {
@@ -695,8 +789,6 @@ function registerIpcHandlers() {
 			}
 		},
 	);
-
-	ipcMain.handle("open-youtube-login", () => openLoginWindowAndWait());
 }
 
 // ===== 魔改：应用内 YouTube 登录并导出 cookies（绕开浏览器 DPAPI/App-Bound 加密，yt-dlp#10927）=====
@@ -1005,7 +1097,7 @@ function saveConfiguration() {
 }
 
 async function loadTranslations() {
-	const locale = app.getSystemLocale();
+	const locale = isTestEnv ? "en" : app.getSystemLocale();
 	const defaultLangPath = path.join(__dirname, "translations", "en.json");
 	let fallbackData = {};
 	try {

@@ -1,4 +1,4 @@
-import { getId, formatBytes, getFfmpegPath, getFfprobePath } from "./utils.js";
+import { getId, formatBytes, getFfmpegPath, getFfprobePath, timeToSeconds } from "./utils.js";
 
 const {
 	spawn,
@@ -10,7 +10,13 @@ const {
 	crypto,
 	env,
 	__dirname,
+	webUtils,
 } = window.electronAPI;
+
+const getFilePath = (file) =>
+	(file && (webUtils?.getPathForFile ? webUtils.getPathForFile(file) : null)) ||
+	file?.path ||
+	"";
 
 document.addEventListener("translations-loaded", () => {
 	window.i18n.translatePage();
@@ -235,11 +241,23 @@ function cancelCompression() {
  */
 function generateOutputPath(file, settings) {
 	const outputExtension = settings.extension;
-	const parsedFile = path.parse(file.path);
+	const inputPath = getFilePath(file);
+	const parsedFile = path.parse(inputPath);
 	const outputDir = settings.outputPath || parsedFile.dir;
 	const suffix = settings.outputSuffix ?? "_compressed";
-	const ext =
-		outputExtension === "unchanged" ? parsedFile.ext : `.${outputExtension}`;
+	let ext = "";
+	if (settings.extension === "no-video") {
+		if (settings.audioFormat === "mp3") {
+			ext = ".mp3";
+		} else if (settings.audioFormat === "aac") {
+			ext = ".aac";
+		} else {
+			ext = ".aac";
+		}
+	} else {
+		ext =
+		    outputExtension === "unchanged" ? parsedFile.ext : `.${outputExtension}`;
+	}
 
 	let outputPath = path.join(
 		outputDir,
@@ -249,7 +267,7 @@ function generateOutputPath(file, settings) {
 	// Guard against overwriting source file if output path equals input file
 	const isCaseInsensitive = os.platform() === "win32" || os.platform() === "darwin";
 	const resolvedOutput = path.resolve(outputPath);
-	const resolvedInput = path.resolve(file.path);
+	const resolvedInput = path.resolve(inputPath);
 	const isSamePath = isCaseInsensitive
 		? resolvedOutput.toLowerCase() === resolvedInput.toLowerCase()
 		: resolvedOutput === resolvedInput;
@@ -290,7 +308,7 @@ async function compressVideo(file, settings, itemId, outputPath) {
 		let stderrOutput = "";
 
 		createProgressItem(
-			path.basename(file.path),
+			path.basename(getFilePath(file)),
 			"progress",
 			"Starting...",
 			itemId,
@@ -391,7 +409,7 @@ function getCRFValue(settings) {
  * @param {string} outputPath
  */
 async function buildFFmpegArgs(file, settings, outputPath) {
-	const inputPath = file.path;
+	const inputPath = getFilePath(file);
 	console.log("Output path: " + outputPath);
 
 	const resolvedSettings = {...settings};
@@ -498,6 +516,7 @@ async function buildFFmpegArgs(file, settings, outputPath) {
 
 	const quality = getCRFValue(resolvedSettings);
 
+    if (resolvedSettings.extension !== "no-video") {
 	switch (resolvedSettings.encoder) {
 		case "copy":
 			args.push("-c:v", "copy");
@@ -830,19 +849,31 @@ async function buildFFmpegArgs(file, settings, outputPath) {
 				args.push("-q:v", quality);
 			}
 			break;
-	}
+	}}
 
-	const audioFormat =
-		useBitrate && resolvedSettings.audioFormat === "copy"
-			? "aac"
-			: resolvedSettings.audioFormat;
-
-	args.push("-c:a", audioFormat);
-
-	if (audioFormat !== "copy") {
+	if (resolvedSettings.extension === "no-video") {
+		const audioFormat =
+			resolvedSettings.audioFormat === "copy"
+				? "aac"
+				: resolvedSettings.audioFormat;
 		const audioBitrateString = `${Math.round(audioBitrate / 1000)}k`;
-		args.push("-b:a", audioBitrateString);
-	}
+		args.push("-vn", "-c:a", audioFormat);
+		if (audioFormat !== "copy") {
+			args.push("-b:a", audioBitrateString);
+		}
+	} else {
+			const audioFormat =
+			useBitrate && resolvedSettings.audioFormat === "copy"
+			    ? "aac"
+			    : resolvedSettings.audioFormat;
+			
+			args.push("-c:a", audioFormat);
+			
+			if (audioFormat !== "copy") {
+				const audioBitrateString = `${Math.round(audioBitrate / 1000)}k`;
+				args.push("-b:a", audioBitrateString);
+			}
+		}
 
 	args.push(outputPath);
 
@@ -922,21 +953,6 @@ function createProgressItem(filename, status, data, itemId) {
 	dom.compressionStatus.scrollIntoView({behavior: "smooth", block: "end"});
 }
 
-/**
- * @param {string} timeStr
- */
-function timeToSeconds(timeStr) {
-	if (!timeStr) return 0;
-	const parts = timeStr.split(":").map(parseFloat);
-	if (parts.length === 3) {
-		return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
-	} else if (parts.length === 2) {
-		return (parts[0] || 0) * 60 + (parts[1] || 0);
-	} else if (parts.length === 1) {
-		return parts[0] || 0;
-	}
-	return 0;
-}
 
 dom.outputFolderInput.addEventListener("change", (e) => {
 	const checked = e.target.checked;

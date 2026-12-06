@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, shell, clipboard, webFrame } = require("electron");
+const { contextBridge, ipcRenderer, shell, webFrame, webUtils } = require("electron");
 const path = require("path");
 const os = require("os");
 const fs = require("fs");
@@ -57,7 +57,6 @@ if (YTDlpWrap && typeof YTDlpWrap.createGetMessage === "function") {
 		return fetchWithRedirects(url, 0);
 	};
 }
-
 const isTest = process.env.NODE_ENV === "test" || process.env.YTDOWNLOADER_TEST === "true" || (process.argv && process.argv.includes("--is-test"));
 
 function normalizeSignal(options, cancellationSignal) {
@@ -98,11 +97,33 @@ function killProcessSafely(proc, signal) {
 	}
 }
 
+function getSafeCwd(explicitCwd) {
+	if (explicitCwd) return explicitCwd;
+	try {
+		const home = os.homedir();
+		if (home && path.isAbsolute(home)) {
+			const dir = path.join(home, ".ytDownloader");
+			if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+			fs.accessSync(dir, fs.constants.W_OK);
+			return dir;
+		}
+	} catch (_) {}
+	return os.tmpdir();
+}
+
+function prepareYTDlpOptions(options, cancellationSignal) {
+	const { options: localOpts, signal: realSignal } = normalizeSignal(options, cancellationSignal);
+	localOpts.cwd = getSafeCwd(localOpts.cwd);
+	// Allow yt-dlp to invoke Electron's own binary (process.execPath) as Node.js
+	localOpts.env = { ...process.env, ...localOpts.env, ELECTRON_RUN_AS_NODE: "1" };
+	return { localOpts, realSignal };
+}
+
 function createYTDlpWrapInstance(binaryPath) {
 	const instance = new YTDlpWrap(binaryPath);
 	return {
 		exec: (args = [], options = {}, cancellationSignal) => {
-			const { options: localOpts, signal: realSignal } = normalizeSignal(options, cancellationSignal);
+			const { localOpts, realSignal } = prepareYTDlpOptions(options, cancellationSignal);
 			const proc = instance.exec(args, localOpts, realSignal);
 			const spawnargs =
 				proc.ytDlpProcess && proc.ytDlpProcess.spawnargs
@@ -168,7 +189,7 @@ function createYTDlpWrapInstance(binaryPath) {
 			return procWrapper;
 		},
 		execPromise: (args = [], options = {}, cancellationSignal) => {
-			const { options: localOpts, signal: realSignal } = normalizeSignal(options, cancellationSignal);
+			const { localOpts, realSignal } = prepareYTDlpOptions(options, cancellationSignal);
 			return instance.execPromise(args, localOpts, realSignal);
 		},
 		getExtractorTitles: () => {
@@ -195,7 +216,8 @@ const YTDlpWrapBridge = {
 };
 
 const spawnWrapper = (command, args = [], options = {}) => {
-	const child = spawn(command, args, options);
+	const safeOpts = { ...options, cwd: getSafeCwd(options?.cwd) };
+	const child = spawn(command, args, safeOpts);
 	const childWrapper = {
 		stdout: {
 			on: (event, cb) => {
@@ -277,12 +299,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		openPath: (p) => shell.openPath(p),
 	},
 	clipboard: {
-		readText: () => (isTest ? window.__testClipboardText || "" : clipboard.readText()),
-		writeText: (text) => {
+		readText: async () => {
+			if (isTest) return window.__testClipboardText || "";
+			return await ipcRenderer.invoke("clipboard-read-text");
+		},
+		writeText: async (text) => {
 			if (isTest) {
 				window.__testClipboardText = text;
 			} else {
-				clipboard.writeText(text);
+				await ipcRenderer.invoke("clipboard-write-text", text);
 			}
 		},
 	},
@@ -312,6 +337,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	sep: path.sep,
 
 	os: {
+		arch: () => os.arch(),
+		release: () => os.release(),
 		platform: () => os.platform(),
 		homedir: () => os.homedir(),
 		tmpdir: () => os.tmpdir(),
@@ -418,9 +445,13 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	},
 	isTest: process.env.NODE_ENV === "test" || process.argv.includes("--is-test") || process.env.YTDOWNLOADER_TEST === "true",
 	windowsStore: process.windowsStore,
+	execPath: process.execPath,
 	__dirname: path.join(__dirname, "html"),
 	webFrame: {
 		setZoomFactor: (factor) => webFrame.setZoomFactor(factor),
 		getZoomFactor: () => webFrame.getZoomFactor(),
+	},
+	webUtils: {
+		getPathForFile: (file) => webUtils.getPathForFile(file),
 	},
 });

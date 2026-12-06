@@ -6,6 +6,8 @@
 !/resources
 !/README.en-US.md
 !/UPSTREAM_CHANGES.en-US.md
+!/docs.config.json
+!/说明文档
 
 /resources/*
 !/resources/app

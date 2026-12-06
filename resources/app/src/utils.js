@@ -262,7 +262,7 @@ export function getFfprobePath() {
  * @returns {Promise<string>}
  */
 export async function getJsRuntimePath() {
-	const { env, platform, __dirname, windowsStore, homedir, fs, join } = window.electronAPI;
+	const { env, platform, __dirname, windowsStore, homedir, fs, join, execSync, execPath } = window.electronAPI;
 	const existsSync = fs.existsSync;
 	const copyFileSync = fs.copyFileSync;
 	const mkdirSync = fs.mkdirSync;
@@ -271,7 +271,7 @@ export async function getJsRuntimePath() {
 	// Priority 1: Environment Variable (Node)
 	if (env && env.YTDOWNLOADER_NODE_PATH) {
 		if (existsSync(env.YTDOWNLOADER_NODE_PATH)) {
-			return `$node:${env.YTDOWNLOADER_NODE_PATH}`;
+			return `node:${env.YTDOWNLOADER_NODE_PATH}`;
 		}
 
 		return "";
@@ -280,31 +280,71 @@ export async function getJsRuntimePath() {
 	// Priority 2: Environment Variable (Deno)
 	if (env && env.YTDOWNLOADER_DENO_PATH) {
 		if (existsSync(env.YTDOWNLOADER_DENO_PATH)) {
-			return `$deno:${env.YTDOWNLOADER_DENO_PATH}`;
+			return `deno:${env.YTDOWNLOADER_DENO_PATH}`;
 		}
 
 		return "";
 	}
 
-	// Priority 3: System-installed Deno (macOS Fallback)
+	// Priority 3: System-installed Deno / Node (macOS)
 	if (platform() === "darwin") {
+		const userDeno = homedir ? join(homedir(), ".deno", "bin", "deno") : "";
 		const possiblePaths = [
-			"/opt/homebrew/bin/deno",
-			"/usr/local/bin/deno",
+			["deno", "/opt/homebrew/bin/deno"],
+			["deno", "/usr/local/bin/deno"],
+			["deno", userDeno],
+			["deno", "/opt/local/bin/deno"],
+			["node", "/opt/homebrew/bin/node"],
+			["node", "/usr/local/bin/node"],
+			["node", "/opt/local/bin/node"],
 		];
 
-		for (const p of possiblePaths) {
-			if (existsSync(p)) {
-				return `deno:${p}`;
+		for (const [runtime, p] of possiblePaths) {
+			if (p && existsSync(p)) {
+				return `${runtime}:${p}`;
 			}
 		}
 
-		console.log("No Deno installation found");
+		if (execSync) {
+			try {
+				const sysDeno = execSync("command -v deno || which deno")
+					.toString()
+					.split(/\r?\n/)[0]
+					.trim();
+				if (sysDeno && existsSync(sysDeno)) {
+					return `deno:${sysDeno}`;
+				}
+			} catch (_) {}
 
-		return "";
+			try {
+				const sysNode = execSync("command -v node || which node")
+					.toString()
+					.split(/\r?\n/)[0]
+					.trim();
+				if (sysNode && existsSync(sysNode)) {
+					return `node:${sysNode}`;
+				}
+			} catch (_) {}
+		}
+
+		console.log("No system JS runtime found on macOS; checking Electron runtime.");
 	}
 
-	// Priority 4: Bundled Node Runtime
+	// 魔改：优先使用随包内置的 node.exe。Electron 44 以 ELECTRON_RUN_AS_NODE 方式
+	// 充当 node 时，yt-dlp 的 EJS 挑战求解仍会失败（Requested format is not available），
+	// 而内置 Node 22 正常；因此这里把内置 runtime 提到 Electron 复用之前。
+	const earlyNodeName = platform() === "win32" ? "node.exe" : "node";
+	const bundledNodeFirst = join(__dirname, "..", earlyNodeName);
+	if (!windowsStore && existsSync(bundledNodeFirst)) {
+		return `${exeName}:${bundledNodeFirst}`;
+	}
+
+	// Priority 4: Reuse Electron's own Node.js runtime (invoked with ELECTRON_RUN_AS_NODE=1)
+	if (execPath && existsSync(execPath)) {
+		return `${exeName}:${execPath}`;
+	}
+
+	// Priority 5: Bundled Node Runtime fallback
 	const isWin = platform() === "win32";
 	const nodeName = isWin ? "node.exe" : "node";
 
@@ -369,6 +409,24 @@ export function formatVideoCodec(codec) {
 }
 
 /**
+ * Builds a yt-dlp format filter string for the preferred video codec.
+ * Defaults to "avc1" (H.264) if no codec is specified or found in localStorage.
+ * @param {string | null | undefined} [preferredCodec]
+ * @returns {string}
+ */
+export function buildCodecFilter(preferredCodec) {
+	const codec =
+		preferredCodec ||
+		(typeof localStorage !== "undefined"
+			? localStorage.getItem("preferredVideoCodec")
+			: null) ||
+		"avc1";
+	return codec === "vp9"
+		? "[vcodec~='(?i)^vp0?9']"
+		: `[vcodec^=${codec}]`;
+}
+
+/**
  * Formats bitrate in kbps into a readable string (e.g. "2500 kbps")
  * @param {number | string | null | undefined} bitrate
  * @returns {string}
@@ -388,4 +446,194 @@ export function formatHasAudio(format) {
 	if (!format) return false;
 	return format.acodec !== "none";
 }
+
+/**
+ * Checks whether auto-scrolling to active download items is enabled.
+ * @returns {boolean}
+ */
+export function isAutoScrollEnabled() {
+	return localStorage.getItem("autoScrollDownloads") !== "false";
+}
+
+/**
+ * Sets auto-scroll preference and synchronizes UI toggles.
+ * @param {boolean} enabled
+ */
+export function setAutoScrollEnabled(enabled) {
+	localStorage.setItem("autoScrollDownloads", enabled ? "true" : "false");
+	document.querySelectorAll(".autoscroll-toggle-btn").forEach((btn) => {
+		btn.classList.toggle("active", enabled);
+	});
+	const prefCb = document.getElementById("autoScrollDownloads");
+	if (prefCb && prefCb.checked !== enabled) {
+		prefCb.checked = enabled;
+	}
+}
+
+/**
+ * Smoothly scrolls an element into view if auto-scroll is enabled.
+ * @param {HTMLElement | null} element
+ */
+export function scrollItemIntoView(element) {
+	if (!element || !isAutoScrollEnabled()) return;
+	element.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+/**
+ * Converts a timestamp string (HH:MM:SS, MM:SS, or SS) to seconds.
+ * @param {string} timeStr
+ * @returns {number}
+ */
+export function timeToSeconds(timeStr) {
+	if (!timeStr) return 0;
+	const parts = timeStr.trim().split(":").map(parseFloat);
+	if (parts.length === 3) {
+		return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
+	} else if (parts.length === 2) {
+		return (parts[0] || 0) * 60 + (parts[1] || 0);
+	} else if (parts.length === 1) {
+		return parts[0] || 0;
+	}
+	return 0;
+}
+
+/**
+ * Splits a command-line argument string into an array of arguments,
+ * respecting single quotes, double quotes, and backslash escapes.
+ * Enclosing quotes are stripped so arguments can be safely passed to spawn().
+ *
+ * @param {string} str The raw arguments string.
+ * @returns {string[]} An array of parsed arguments.
+ */
+export function parseCustomArgs(str) {
+	if (!str || typeof str !== "string") return [];
+	const tokens = [];
+	let current = "";
+	let inSingle = false;
+	let inDouble = false;
+	let hasToken = false;
+
+	for (let i = 0; i < str.length; i++) {
+		const char = str[i];
+
+		if (char === "\\") {
+			const nextChar = str[i + 1];
+			// Inside single quotes: backslash is always literal
+			if (inSingle) {
+				current += char;
+				hasToken = true;
+			} else if (inDouble) {
+				// Inside double quotes: only escape quotes and backslashes (preserves Windows paths)
+				if (nextChar === '"' || nextChar === "\\") {
+					current += nextChar;
+					i++;
+					hasToken = true;
+				} else {
+					current += char;
+					hasToken = true;
+				}
+			} else {
+				// Outside quotes: escape quotes, whitespace, or backslashes
+				if (nextChar === '"' || nextChar === "'" || nextChar === "\\" || /\s/.test(nextChar)) {
+					current += nextChar;
+					i++;
+					hasToken = true;
+				} else {
+					current += char;
+					hasToken = true;
+				}
+			}
+			continue;
+		}
+
+		if (char === "'" && !inDouble) {
+			inSingle = !inSingle;
+			hasToken = true;
+			continue;
+		}
+
+		if (char === '"' && !inSingle) {
+			inDouble = !inDouble;
+			hasToken = true;
+			continue;
+		}
+
+		if (/\s/.test(char) && !inSingle && !inDouble) {
+			if (hasToken) {
+				tokens.push(current);
+				current = "";
+				hasToken = false;
+			}
+			continue;
+		}
+
+		current += char;
+		hasToken = true;
+	}
+
+	if (hasToken) {
+		tokens.push(current);
+	}
+
+	return tokens;
+}
+
+const PLAYLIST_BLOCKED_FLAGS = new Set([
+	"-o",
+	"--output",
+	"--no-playlist",
+	"--yes-playlist",
+	"-I",
+	"--playlist-items",
+	"--playlist-start",
+	"--playlist-end",
+	"--playlist-reverse",
+	"--playlist-random",
+]);
+
+const PLAYLIST_PARAM_FLAGS = new Set([
+	"-o",
+	"--output",
+	"-I",
+	"--playlist-items",
+	"--playlist-start",
+	"--playlist-end",
+]);
+
+/**
+ * Filters out yt-dlp arguments that would conflict with playlist directory
+ * structure, indexing, or batch ranges.
+ *
+ * @param {string[]} args Parsed argument array.
+ * @returns {string[]} Safe arguments for playlist downloads.
+ */
+export function filterPlaylistArgs(args = []) {
+	if (!Array.isArray(args)) return [];
+	const safeArgs = [];
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i];
+		const flagName = arg.includes("=") ? arg.split("=")[0] : arg;
+
+		// Block full flag or short option with attached value (e.g. -oTemplate or -I1:5)
+		const isShortAttached =
+			!arg.startsWith("--") && (arg.startsWith("-o") || arg.startsWith("-I")) && arg.length > 2;
+
+		if (PLAYLIST_BLOCKED_FLAGS.has(flagName) || isShortAttached) {
+			// If flag takes a parameter in the next token (e.g. -o path), skip that value too
+			if (
+				PLAYLIST_PARAM_FLAGS.has(flagName) &&
+				!arg.includes("=") &&
+				!isShortAttached &&
+				i + 1 < args.length &&
+				!args[i + 1].startsWith("-")
+			) {
+				i++;
+			}
+			continue;
+		}
+		safeArgs.push(arg);
+	}
+	return safeArgs;
+}
+
 

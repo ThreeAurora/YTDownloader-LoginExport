@@ -1,0 +1,26 @@
+{
+  "docs_dir": "说明文档",
+  "entry": "项目交接说明.md",
+  "progress": "进度.json",
+  "results": "结果.json",
+  "code_exts": [".js", ".html"],
+  "skip_prefixes": ["说明文档/"],
+  "check_exts": [".js", ".html", ".json", ".md", ".ps1"],
+  "progress_columns": [
+    { "key": "编号", "title": "编号" },
+    { "key": "名称", "title": "任务" },
+    { "key": "状态", "title": "状态",
+      "map": { "完成": "✅ 完成", "进行中": "🔧 进行中", "阻塞": "⛔ 阻塞", "未开始": "⬜ 未开始", "已否决": "❌ 已否决" } },
+    { "key": "说明", "title": "说明" },
+    { "key": "证据", "title": "证据", "code": true },
+    { "key": "更新", "title": "更新" }
+  ],
+  "progress_summary": { "status_key": "状态", "done_value": "完成", "date_key": "最后更新" },
+  "result_meta": [
+    { "key": "样本", "label": "样本" },
+    { "key": "条件", "label": "条件" },
+    { "key": "脚本", "label": "复现", "code": true },
+    { "key": "验证", "label": "验证" },
+    { "key": "日期", "label": "日期" }
+  ]
+}

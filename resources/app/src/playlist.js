@@ -1,4 +1,4 @@
-import { getId, formatTime, escapeHtml } from "./utils.js";
+import { getId, formatTime, escapeHtml, buildCodecFilter, isAutoScrollEnabled, setAutoScrollEnabled, scrollItemIntoView, parseCustomArgs, filterPlaylistArgs } from "./utils.js";
 
 const {
 	clipboard,
@@ -29,6 +29,8 @@ const playlistDownloader = {
 		isCancelled: false,
 		currentLocalCount: 0,
 		currentMode: "batch", // "batch" or "selective"
+		totalPlaylistCount: 0,
+		completedPlaylistCount: 0,
 	},
 
 	selectiveState: {
@@ -52,6 +54,7 @@ const playlistDownloader = {
 		foldernameFormat: "%(playlist_title)s",
 		filenameFormat: "%(playlist_index)s.%(title)s.%(ext)s",
 		proxy: "",
+		customArgs: "",
 		cookie: {
 			arg: "",
 			val: "",
@@ -139,6 +142,17 @@ const playlistDownloader = {
 			selectiveItemsList: container.querySelector("#selectiveItemsList"),
 			emptyStateBatch: container.querySelector("#emptyStatePlaylist") || getId("emptyStatePlaylist"),
 			emptyStateSelective: container.querySelector("#emptyStatePlaylistSelective") || getId("emptyStatePlaylistSelective"),
+
+			// Overall Progress Elements
+			playlistBatchProgressCard: container.querySelector("#playlistBatchProgressCard"),
+			playlistBatchProgressStatus: container.querySelector("#playlistBatchProgressStatus"),
+			playlistBatchProgressFill: container.querySelector("#playlistBatchProgressFill"),
+			playlistBatchAutoScrollBtn: container.querySelector("#playlistBatchAutoScrollBtn"),
+
+			selectiveOverallProgressCard: container.querySelector("#selectiveOverallProgressCard"),
+			selectiveProgressStatus: container.querySelector("#selectiveProgressStatus"),
+			selectiveProgressFill: container.querySelector("#selectiveProgressFill"),
+			selectiveAutoScrollBtn: container.querySelector("#selectiveAutoScrollBtn"),
 
 			menuIcon: getId("menuIcon"),
 			menu: getId("menu"),
@@ -381,6 +395,17 @@ const playlistDownloader = {
 			this.openDownloadsFolder(),
 		);
 
+		// Auto-scroll toggle buttons
+		this.ui.playlistBatchAutoScrollBtn?.addEventListener("click", () => {
+			setAutoScrollEnabled(!isAutoScrollEnabled());
+		});
+		this.ui.selectiveAutoScrollBtn?.addEventListener("click", () => {
+			setAutoScrollEnabled(!isAutoScrollEnabled());
+		});
+		const autoScrollInit = isAutoScrollEnabled();
+		this.ui.playlistBatchAutoScrollBtn?.classList.toggle("active", autoScrollInit);
+		this.ui.selectiveAutoScrollBtn?.classList.toggle("active", autoScrollInit);
+
 		this.ui.selectiveErrorBtn?.addEventListener("click", () => {
 			const isHidden = this.ui.selectiveErrorDetails.style.display === "none";
 			this.ui.selectiveErrorDetails.style.display = isHidden ? "block" : "none";
@@ -489,17 +514,11 @@ const playlistDownloader = {
 
 	switchPlaylistMode(mode) {
 		this.state.currentMode = mode;
-		if (mode === "batch") {
-			this.ui.playlistModeBatchBtn?.classList.add("active");
-			this.ui.playlistModeSelectiveBtn?.classList.remove("active");
-			if (this.ui.playlistBatchSection) this.ui.playlistBatchSection.style.display = "flex";
-			if (this.ui.playlistSelectiveSection) this.ui.playlistSelectiveSection.style.display = "none";
-		} else {
-			this.ui.playlistModeSelectiveBtn?.classList.add("active");
-			this.ui.playlistModeBatchBtn?.classList.remove("active");
-			if (this.ui.playlistBatchSection) this.ui.playlistBatchSection.style.display = "none";
-			if (this.ui.playlistSelectiveSection) this.ui.playlistSelectiveSection.style.display = "flex";
-		}
+		const isBatch = mode === "batch";
+		this.ui.playlistModeBatchBtn?.classList.toggle("active", isBatch);
+		this.ui.playlistModeSelectiveBtn?.classList.toggle("active", !isBatch);
+		if (this.ui.playlistBatchSection) this.ui.playlistBatchSection.hidden = !isBatch;
+		if (this.ui.playlistSelectiveSection) this.ui.playlistSelectiveSection.hidden = isBatch;
 		this._updateEmptyStateUI();
 	},
 
@@ -507,9 +526,9 @@ const playlistDownloader = {
 	// SELECTIVE PLAYLIST MODE IMPLEMENTATION
 	// ==========================================
 
-	pasteLinkSelective() {
+	async pasteLinkSelective() {
 		if (this.selectiveState.isFetching || this.selectiveState.isDownloading) return;
-		const rawUrl = clipboard.readText();
+		const rawUrl = await clipboard.readText();
 		this.fetchSelectivePlaylist(rawUrl);
 	},
 
@@ -833,17 +852,11 @@ const playlistDownloader = {
 
 	setBulkType(type) {
 		this.selectiveState.bulkPreset.type = type;
-		if (type === "video") {
-			this.ui.selectiveBulkVideoBtn?.classList.add("active");
-			this.ui.selectiveBulkAudioBtn?.classList.remove("active");
-			if (this.ui.selectiveBulkVideoOptions) this.ui.selectiveBulkVideoOptions.style.display = "flex";
-			if (this.ui.selectiveBulkAudioOptions) this.ui.selectiveBulkAudioOptions.style.display = "none";
-		} else {
-			this.ui.selectiveBulkAudioBtn?.classList.add("active");
-			this.ui.selectiveBulkVideoBtn?.classList.remove("active");
-			if (this.ui.selectiveBulkVideoOptions) this.ui.selectiveBulkVideoOptions.style.display = "none";
-			if (this.ui.selectiveBulkAudioOptions) this.ui.selectiveBulkAudioOptions.style.display = "flex";
-		}
+		const isVideo = type === "video";
+		this.ui.selectiveBulkVideoBtn?.classList.toggle("active", isVideo);
+		this.ui.selectiveBulkAudioBtn?.classList.toggle("active", !isVideo);
+		if (this.ui.selectiveBulkVideoOptions) this.ui.selectiveBulkVideoOptions.hidden = !isVideo;
+		if (this.ui.selectiveBulkAudioOptions) this.ui.selectiveBulkAudioOptions.hidden = isVideo;
 	},
 
 	applyBulkSettings() {
@@ -920,6 +933,11 @@ const playlistDownloader = {
 		const targetFolder = (this.config.foldernameFormat || "%(playlist_title)s")
 			.replaceAll("%(playlist_title)s", safePlaylistTitle);
 
+		const totalSelected = selectedEntries.length;
+		this.selectiveState.totalCount = totalSelected;
+		this.selectiveState.completedCount = 0;
+		this.updateSelectiveOverallProgress(0, totalSelected);
+
 		for (const [index, entry] of this.selectiveState.entries.entries()) {
 			if (!entry.selected) continue;
 			if (this.selectiveState.isCancelled) break;
@@ -927,6 +945,9 @@ const playlistDownloader = {
 			const statusEl = document.getElementById(`sel_status_${index}`);
 			const barEl = document.getElementById(`sel_bar_${index}`);
 			const txtEl = document.getElementById(`sel_txt_${index}`);
+			const selCard = document.getElementById(`sel_card_${index}`);
+
+			scrollItemIntoView(selCard);
 
 			if (statusEl) statusEl.style.display = "flex";
 			if (barEl) barEl.style.width = "0%";
@@ -937,14 +958,19 @@ const playlistDownloader = {
 
 			let formatArgs = [];
 			if (entry.type === "video") {
+				const codecFilter = buildCodecFilter();
+
 				if (entry.quality === "best") {
-					formatArgs = ["-f", "bv*+ba/best"];
+					formatArgs = [
+						"-f",
+						`bv*${codecFilter}+ba/bv*+ba/best`,
+					];
 				} else if (entry.quality === "worst") {
 					formatArgs = ["-f", "wv+wa/worst"];
 				} else {
 					formatArgs = [
 						"-f",
-						`bestvideo[height<=${entry.quality}]+bestaudio/best[height<=${entry.quality}]/best`,
+						`bestvideo[height<=${entry.quality}]${codecFilter}+bestaudio/bestvideo[height<=${entry.quality}]+bestaudio/best[height<=${entry.quality}]/best`,
 					];
 				}
 
@@ -994,6 +1020,9 @@ const playlistDownloader = {
 				...(this.config.proxy
 					? ["--no-check-certificate", "--proxy", this.config.proxy]
 					: []),
+				...filterPlaylistArgs(
+					parseCustomArgs(this.config.customArgs),
+				),
 				...formatArgs,
 				entry.url,
 			].filter(Boolean);
@@ -1026,6 +1055,8 @@ const playlistDownloader = {
 							if (barEl) barEl.style.width = "100%";
 							if (txtEl) txtEl.textContent = window.i18n ? window.i18n.__("fileSaved") : "Completed";
 							entry.status = "completed";
+							this.selectiveState.completedCount = (this.selectiveState.completedCount || 0) + 1;
+							this.updateSelectiveOverallProgress(this.selectiveState.completedCount, totalSelected);
 
 							// Add to history
 							try {
@@ -1048,6 +1079,8 @@ const playlistDownloader = {
 						} else {
 							if (txtEl) txtEl.textContent = err.message || "Error";
 							entry.status = "error";
+							this.selectiveState.completedCount = (this.selectiveState.completedCount || 0) + 1;
+							this.updateSelectiveOverallProgress(this.selectiveState.completedCount, totalSelected);
 						}
 						resolve();
 					});
@@ -1120,8 +1153,8 @@ const playlistDownloader = {
 		}
 
 		try {
-			await this.updateDynamicConfig();
 			this.hideOptions();
+			await this.updateDynamicConfig();
 
 			this.state.isDownloading = true;
 			this.state.isCancelled = false;
@@ -1204,27 +1237,35 @@ const playlistDownloader = {
 				? ["--no-check-certificate", "--proxy", this.config.proxy]
 				: []),
 
+			...filterPlaylistArgs(
+				parseCustomArgs(this.config.customArgs),
+			),
+
 			"--compat-options",
 			"no-youtube-unavailable-videos",
 			"--exec",
-			`before_dl:echo [Item info]:::%(playlist_index)q:::%(title)q:::%(thumbnail)q`,
+			`before_dl:echo [Item info]:::%(playlist_index)q:::%(title)q:::%(thumbnail)q:::%(playlist_count)q`,
 		];
 	},
 
 	getVideoArgs() {
 		const quality = this.ui.videoQualitySelect.value;
 		const videoType = this.ui.videoTypeSelect.value;
+		const codecFilter = buildCodecFilter();
 		let formatArgs = [];
 
 		if (quality === "best") {
-			formatArgs = ["-f", "bv*+ba/best"];
+			formatArgs = [
+				"-f",
+				`bv*${codecFilter}+ba/bv*+ba/best`,
+			];
 		} else if (quality === "worst") {
 			formatArgs = ["-f", "wv+wa/worst"];
 		} else {
 			if (videoType === "mp4") {
 				formatArgs = [
 					"-f",
-					`bestvideo[height<=${quality}]+bestaudio[ext=m4a]/best[height<=${quality}]/best`,
+					`bestvideo[height<=${quality}]${codecFilter}+bestaudio[ext=m4a]/bestvideo[height<=${quality}]+bestaudio[ext=m4a]/best[height<=${quality}]/best`,
 					"--merge-output-format",
 					"mp4",
 					"--recode-video",
@@ -1233,7 +1274,7 @@ const playlistDownloader = {
 			} else if (videoType === "webm") {
 				formatArgs = [
 					"-f",
-					`bestvideo[height<=${quality}]+bestaudio[ext=webm]/best[height<=${quality}]/best`,
+					`bestvideo[height<=${quality}]${codecFilter}+bestaudio[ext=webm]/bestvideo[height<=${quality}]+bestaudio[ext=webm]/best[height<=${quality}]/best`,
 					"--merge-output-format",
 					"webm",
 					"--recode-video",
@@ -1242,7 +1283,7 @@ const playlistDownloader = {
 			} else {
 				formatArgs = [
 					"-f",
-					`bv*[height=${quality}]+ba/best[height=${quality}]/best[height<=${quality}]`,
+					`bv*[height<=${quality}]${codecFilter}+ba/bv*[height<=${quality}]+ba/best[height<=${quality}]/best`,
 				];
 			}
 		}
@@ -1250,7 +1291,9 @@ const playlistDownloader = {
 		const isYouTube =
 			this.state.url.includes("youtube.com/") ||
 			this.state.url.includes("youtu.be/");
-		const canEmbedThumb = os.platform() !== "darwin";
+		const canEmbedThumb =
+			os.platform() !== "darwin" &&
+			localStorage.getItem("embedThumbnail") !== "false";
 
 		return [
 			...formatArgs,
@@ -1274,7 +1317,9 @@ const playlistDownloader = {
 		const isYouTube =
 			this.state.url.includes("youtube.com/") ||
 			this.state.url.includes("youtu.be/");
-		const canEmbedThumb = os.platform() !== "darwin";
+		const canEmbedThumb =
+			os.platform() !== "darwin" &&
+			localStorage.getItem("embedThumbnail") !== "false";
 
 		if (isYouTube && format === "m4a" && quality === "auto") {
 			return [
@@ -1380,11 +1425,29 @@ const playlistDownloader = {
 					}
 
 					videoInfo.thumbnail = eventItems[3];
+
+					const playlistCountStr = eventItems[4];
+					const countFromYt = Number(playlistCountStr);
+					const start = Number(this.config.playlistRange.start) || 1;
+					const end = this.config.playlistRange.end ? Number(this.config.playlistRange.end) : null;
+
+					if (countFromYt && !isNaN(countFromYt) && countFromYt > 0) {
+						if (end !== null && !isNaN(end) && end >= start) {
+							const effectiveEnd = Math.min(end, countFromYt);
+							this.state.totalPlaylistCount = Math.max(1, effectiveEnd - start + 1);
+						} else {
+							this.state.totalPlaylistCount = Math.max(1, countFromYt - start + 1);
+						}
+					} else if (!this.state.totalPlaylistCount && end !== null && !isNaN(end) && end >= start) {
+						this.state.totalPlaylistCount = Math.max(1, end - start + 1);
+					}
 				} catch (error) { }
 
 				count++;
 				this.state.originalCount++;
 				this.state.currentLocalCount = count;
+				this.state.completedPlaylistCount = Math.max(0, count - 1);
+				this.updateBatchOverallProgress(this.state.completedPlaylistCount, this.state.totalPlaylistCount);
 				this.updatePlaylistUI(videoInfo, count, type);
 			}
 		});
@@ -1461,12 +1524,45 @@ const playlistDownloader = {
 		if (lastBar) {
 			lastBar.classList.add("cancelled");
 		}
+		if (this.ui.playlistBatchProgressStatus && this.state.totalPlaylistCount) {
+			const completedLabel = window.i18n ? window.i18n.__("completed") : "Completed";
+			const cancelLabel = window.i18n ? window.i18n.__("cancel") : "Cancelled";
+			this.ui.playlistBatchProgressStatus.textContent = `${this.state.completedPlaylistCount || 0} / ${this.state.totalPlaylistCount} ${completedLabel} (${cancelLabel})`;
+		}
 		this._updateEmptyStateUI();
 	},
 
-	pasteLink() {
+	updateBatchOverallProgress(completed, total) {
+		if (!this.ui.playlistBatchProgressCard) return;
+		this.ui.playlistBatchProgressCard.style.display = "flex";
+		const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+		if (this.ui.playlistBatchProgressFill) {
+			this.ui.playlistBatchProgressFill.style.width = `${percent}%`;
+		}
+		if (this.ui.playlistBatchProgressStatus) {
+			const completedLabel = window.i18n ? window.i18n.__("completed") : "Completed";
+			this.ui.playlistBatchProgressStatus.textContent = total > 0
+				? `${completed} / ${total} ${completedLabel} (${percent}%)`
+				: `${completed} ${completedLabel}`;
+		}
+	},
+
+	updateSelectiveOverallProgress(completed, total) {
+		if (!this.ui.selectiveOverallProgressCard) return;
+		this.ui.selectiveOverallProgressCard.style.display = "flex";
+		const percent = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : 0;
+		if (this.ui.selectiveProgressFill) {
+			this.ui.selectiveProgressFill.style.width = `${percent}%`;
+		}
+		if (this.ui.selectiveProgressStatus) {
+			const completedLabel = window.i18n ? window.i18n.__("completed") : "Completed";
+			this.ui.selectiveProgressStatus.textContent = `${completed} / ${total} ${completedLabel} (${percent}%)`;
+		}
+	},
+
+	async pasteLink() {
 		if (this.state.isDownloading) return;
-		this.state.url = clipboard.readText();
+		this.state.url = await clipboard.readText();
 		this.ui.linkDisplay.textContent = ` ${this.state.url}`;
 		this.ui.optionsContainer.style.display = "block";
 		this.ui.optionsContainer.classList.remove("fade-out");
@@ -1548,10 +1644,13 @@ const playlistDownloader = {
 		`;
 
 		this.ui.downloadList.appendChild(itemElement);
-		window.scrollTo(0, document.body.scrollHeight);
+		scrollItemIntoView(itemElement);
 	},
 
 	async updateDynamicConfig() {
+		this.config.customArgs =
+			localStorage.getItem("customYtDlpArgs") || "";
+
 		// Naming formats from localStorage
 		this.config.foldernameFormat =
 			localStorage.getItem("foldernameFormat") || "%(playlist_title)s";
@@ -1571,7 +1670,6 @@ const playlistDownloader = {
 			try {
 				const proxy = await ipcRenderer.invoke("get-system-proxy");
 				if (proxy) {
-					console.log("Using system proxy: " + proxy);
 					this.config.proxy = proxy;
 				}
 			} catch (err) {
@@ -1614,6 +1712,14 @@ const playlistDownloader = {
 				? this.config.playlistRange.start - 1
 				: 0;
 
+		const start = this.config.playlistRange.start;
+		const end = this.config.playlistRange.end ? Number(this.config.playlistRange.end) : null;
+		if (end !== null && !isNaN(end) && end >= start) {
+			this.state.totalPlaylistCount = end - start + 1;
+		} else {
+			this.state.totalPlaylistCount = 0;
+		}
+
 		// Reset playlist name for new download
 		this.state.playlistName = "";
 	},
@@ -1624,6 +1730,14 @@ const playlistDownloader = {
 			this.ui.optionsContainer.classList.remove("fade-in");
 		}
 		if (this.ui.downloadList) this.ui.downloadList.innerHTML = "";
+		if (this.ui.playlistBatchProgressCard) {
+			this.ui.playlistBatchProgressCard.style.display = "none";
+		}
+		if (this.ui.playlistBatchProgressFill) {
+			this.ui.playlistBatchProgressFill.style.width = "0%";
+		}
+		this.state.totalPlaylistCount = 0;
+		this.state.completedPlaylistCount = 0;
 		if (this.ui.errorBtn) this.ui.errorBtn.style.display = "none";
 		if (this.ui.errorDetails) {
 			this.ui.errorDetails.style.display = "none";
@@ -1654,6 +1768,9 @@ const playlistDownloader = {
 		if (!this.state.isDownloading) return;
 		this.state.isDownloading = false;
 		if (this.ui.stopDownloadBtn) this.ui.stopDownloadBtn.style.display = "none";
+
+		this.state.completedPlaylistCount = count;
+		this.updateBatchOverallProgress(count, this.state.totalPlaylistCount || count);
 
 		const lastProgress = getId(`p${count}`);
 		if (lastProgress) {
@@ -1728,24 +1845,8 @@ const playlistDownloader = {
 		const isVideo = type === "video";
 		this.ui.videoToggle?.classList.toggle("active", isVideo);
 		this.ui.audioToggle?.classList.toggle("active", !isVideo);
-		if (this.ui.videoToggle) {
-			this.ui.videoToggle.style.backgroundColor = isVideo
-				? "var(--box-toggleOn)"
-				: "var(--box-toggle)";
-		}
-		if (this.ui.audioToggle) {
-			this.ui.audioToggle.style.backgroundColor = isVideo
-				? "var(--box-toggle)"
-				: "var(--box-toggleOn)";
-		}
-		if (this.ui.videoBox) {
-			this.ui.videoBox.style.display = isVideo ? "block" : "none";
-			if (isVideo) this.ui.videoBox.classList.add("fade-in");
-		}
-		if (this.ui.audioBox) {
-			this.ui.audioBox.style.display = isVideo ? "none" : "block";
-			if (!isVideo) this.ui.audioBox.classList.add("fade-in");
-		}
+		if (this.ui.videoBox) this.ui.videoBox.hidden = !isVideo;
+		if (this.ui.audioBox) this.ui.audioBox.hidden = isVideo;
 	},
 
 	updateVideoTypeVisibility() {
@@ -1817,6 +1918,34 @@ const playlistDownloader = {
 		}
 
 		return parsed.toString();
+	},
+
+	loadPlaylistUrl(rawUrl) {
+		if (!this.ui.linkDisplay && !this.ui.selectiveContent) {
+			this.initUI();
+		}
+		let url;
+		try {
+			url = this.validateUrl(rawUrl);
+		} catch (_) {
+			url = String(rawUrl ?? "").trim();
+		}
+		if (this.state.currentMode === "selective") {
+			if (this.selectiveState.isFetching || this.selectiveState.isDownloading) return;
+			this.fetchSelectivePlaylist(url);
+		} else {
+			if (this.state.isDownloading) return;
+			this.state.url = url;
+			if (this.ui.linkDisplay) this.ui.linkDisplay.textContent = ` ${url}`;
+			if (this.ui.optionsContainer) {
+				this.ui.optionsContainer.style.display = "block";
+				this.ui.optionsContainer.classList.remove("fade-out");
+				this.ui.optionsContainer.classList.add("fade-in");
+			}
+			if (this.ui.errorMsgDisplay) this.ui.errorMsgDisplay.textContent = "";
+			if (this.ui.errorBtn) this.ui.errorBtn.style.display = "none";
+			this._updateEmptyStateUI();
+		}
 	},
 };
 

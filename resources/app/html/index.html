@@ -14,6 +14,7 @@
 
     <script src="../translations/i18n.js" defer></script>
     <script src="../translations/i18n-init.js" defer></script>
+    <script type="module" src="../src/logs.js"></script>
     <script type="module" src="../src/renderer.js"></script>
     <script type="module" src="../src/index.js"></script>
     <script type="module" src="../src/playlist.js"></script>
@@ -71,7 +72,7 @@
                     <img src="../assets/images/icon.png" class="sidebar-brand-icon" alt="Logo">
                     <span class="sidebar-brand-title"><span class="brand-accent">yt</span>Downloader</span>
                 </div>
-                <button id="sidebarCollapseBtn" class="sidebar-toggle-btn" title="Toggle Sidebar">
+                <button id="sidebarCollapseBtn" class="sidebar-toggle-btn" title="Toggle Sidebar" data-translate-title="toggleSidebar">
                     <svg class="sidebar-icon-close" viewBox="0 0 24 24">
                         <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
                         <line x1="9" y1="3" x2="9" y2="21"></line>
@@ -86,37 +87,42 @@
             </div>
 
             <nav class="sidebar-nav">
-                <button class="nav-item active" id="homeWin" data-target="view-home" title="Homepage">
+                <button class="nav-item active" id="homeWin" data-target="view-home" title="Homepage" data-translate-title="homepage">
                     <svg viewBox="0 0 24 24"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
                     <span data-translate="homepage">Homepage</span>
                 </button>
 
-                <button class="nav-item" id="searchWin" data-target="view-search" title="YouTube Search">
+                <button class="nav-item" id="searchWin" data-target="view-search" title="YouTube Search" data-translate-title="youtubeSearch">
                     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                     <span data-translate="youtubeSearch">YouTube Search</span>
                 </button>
 
-                <button class="nav-item" id="playlistWin" data-target="view-playlist" title="Download Playlist">
+                <button class="nav-item" id="playlistWin" data-target="view-playlist" title="Download Playlist" data-translate-title="downloadPlaylistButton">
                     <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
                     <span data-translate="downloadPlaylistButton">Download Playlist</span>
                 </button>
 
-                <button class="nav-item" id="compressorWin" data-target="view-compressor" title="Compressor">
+                <button class="nav-item" id="compressorWin" data-target="view-compressor" title="Compressor" data-translate-title="compressor">
                     <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="15" x2="23" y2="15"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="15" x2="4" y2="15"/></svg>
                     <span data-translate="compressor">Compressor</span>
                 </button>
 
-                <button class="nav-item" id="historyWin" data-target="view-history" title="History">
+                <button class="nav-item" id="historyWin" data-target="view-history" title="History" data-translate-title="history">
                     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
                     <span data-translate="downloadHistory">History</span>
                 </button>
 
-                <button class="nav-item" id="preferenceWin" data-target="view-preferences" title="Preferences">
+                <button class="nav-item" id="preferenceWin" data-target="view-preferences" title="Preferences" data-translate-title="preferences">
                     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                     <span data-translate="preferences">Preferences</span>
                 </button>
 
-                <button class="nav-item" id="aboutWin" data-target="view-about" title="About">
+                <button class="nav-item" id="logsWin" data-target="view-logs" title="Logs" data-translate-title="logs">
+                    <svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                    <span data-translate="logs">Logs</span>
+                </button>
+
+                <button class="nav-item" id="aboutWin" data-target="view-about" title="About" data-translate-title="about">
                     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
                     <span data-translate="about">About</span>
                 </button>
@@ -154,7 +160,7 @@
                             <button id="modeSingleBtn" class="mode-btn active" type="button" data-translate="singleMode">Single</button>
                             <button id="modeMultipleBtn" class="mode-btn" type="button" data-translate="multipleMode">Multiple</button>
                         </div>
-                        <button id="autoDownloadToggleBtn" class="auto-mode-btn" type="button" title="Auto download on paste">
+                        <button id="autoDownloadToggleBtn" class="auto-mode-btn" type="button" title="Auto download on paste" data-translate-title="autoDownloadOnPaste">
                             <svg class="auto-bolt-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
                             </svg>
@@ -162,7 +168,7 @@
                         </button>
                     </div>
 
-                    <div class="path-picker-pill" id="homePathPicker" title="Change download location">
+                    <div class="path-picker-pill" id="homePathPicker" title="Change download location" data-translate-title="selectDownloadLocation">
                         <svg class="pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
                         </svg>
@@ -171,7 +177,7 @@
                 </div>
 
                 <!-- Single Mode Container -->
-                <div id="singleModeSection">
+                <div id="singleModeSection" class="mode-panel mode-panel-vertical">
                     <button id="pasteUrl">
                         <span id="pasteText" data-translate="pasteText">Click to paste video link from clipboard</span>
                         <span class="paste-keys">
@@ -181,7 +187,7 @@
                 </div>
 
                 <!-- Multiple (Batch) Mode Container -->
-                <div id="multipleModeSection" style="display: none;">
+                <div id="multipleModeSection" class="mode-panel mode-panel-vertical" hidden>
                     <div class="batch-input-card">
                         <textarea id="batchUrlsInput" class="batch-textarea" placeholder="Paste video URLs (one per line)..." data-translate-placeholder="addUrlsPlaceholder"></textarea>
                         <div class="batch-input-actions">
@@ -202,7 +208,7 @@
                 </div>
 
                 <!-- Quick Preset Bar (Visible in Multiple mode, or Single mode when Auto is ON) -->
-                <div class="quick-preset-bar" id="quickPresetBar" style="display: none;">
+                <div class="quick-preset-bar mode-panel mode-panel-vertical" id="quickPresetBar" hidden>
                     <div class="preset-item">
                         <div class="preset-toggle-group">
                             <button id="presetVideoBtn" class="preset-toggle-btn active" type="button">
@@ -223,7 +229,7 @@
                         </div>
                     </div>
 
-                    <div class="preset-item" id="presetQualityContainer">
+                    <div class="preset-item mode-panel" id="presetQualityContainer">
                         <span class="preset-label" data-translate="quality">Quality:</span>
                         <select id="presetQualitySelect" class="preset-select">
                             <option value="4320">8K (4320p)</option>
@@ -384,6 +390,35 @@
 
                     <div id="advanced">
                         <div class="home-advanced-panel">
+                            <!-- Available Chapters -->
+                            <div id="chaptersSection" class="home-advanced-card" style="display: none;">
+                                <div class="home-advanced-header" style="justify-content: space-between;">
+                                    <div class="chapters-header-left">
+                                        <svg class="home-advanced-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <line x1="8" y1="6" x2="21" y2="6"></line>
+                                            <line x1="8" y1="12" x2="21" y2="12"></line>
+                                            <line x1="8" y1="18" x2="21" y2="18"></line>
+                                            <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                                            <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                                            <line x1="3" y1="18" x2="3.01" y2="18"></line>
+                                        </svg>
+                                        <strong class="home-toggle-title" data-translate="chapters">Chapters</strong>
+                                        <span id="chaptersBadge" class="chapters-badge">0</span>
+                                    </div>
+                                    <div class="chapters-header-actions">
+                                        <button type="button" class="chapters-btn-link" id="chaptersSelectAllBtn" data-translate="selectAll">Select All</button>
+                                        <span class="chapters-action-sep">•</span>
+                                        <button type="button" class="chapters-btn-link" id="chaptersDeselectAllBtn" data-translate="deselectAll">Deselect All</button>
+                                    </div>
+                                </div>
+                                <div id="chaptersList" class="chapters-list"></div>
+                                <div class="chapters-footer">
+                                    <button type="button" id="downloadChaptersBtn" class="btn chapters-download-btn" disabled data-translate="downloadSelectedChapters">
+                                        Download Selected Chapters (0)
+                                    </button>
+                                </div>
+                            </div>
+
                             <!-- Download Particular Time-Range -->
                             <div class="home-advanced-card">
                                 <div class="home-advanced-header">
@@ -405,25 +440,64 @@
                                 </div>
                             </div>
 
-                            <!-- Subtitles & Close App Toggles Grid -->
-                            <div class="home-advanced-toggles">
-                                <label class="home-toggle-card" for="subChecked">
-                                    <div class="home-toggle-info">
-                                        <span id="subHeader" class="home-toggle-title" data-translate="subtitles">Subtitles</span>
-                                        <span id="subTxt" class="home-toggle-desc" data-translate="downloadSubtitlesAvailable">Download subtitles if available</span>
+                            <!-- Subtitles Card -->
+                            <div class="home-advanced-card" id="homeSubtitlesCard">
+                                <div class="home-advanced-header" style="justify-content: space-between;">
+                                    <div class="subtitles-header-left">
+                                        <svg class="home-advanced-icon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/>
+                                            <line x1="7" y1="12" x2="11" y2="12"/>
+                                            <line x1="13" y1="12" x2="17" y2="12"/>
+                                            <line x1="7" y1="15" x2="9" y2="15"/>
+                                            <line x1="11" y1="15" x2="17" y2="15"/>
+                                        </svg>
+                                        <strong id="subHeader" class="home-toggle-title" data-translate="subtitles">Subtitles</strong>
+                                        <span id="subtitlesBadge" class="chapters-badge" style="display: none;">0</span>
                                     </div>
-                                    <div class="switch">
+                                    <label class="switch" for="subChecked" title="Download subtitles alongside video">
                                         <input id="subChecked" class="cb" type="checkbox">
                                         <span class="slider"></span>
-                                    </div>
-                                </label>
+                                    </label>
+                                </div>
+                                <span id="subTxt" class="home-toggle-desc" data-translate="downloadSubtitlesAvailable">Download subtitles if available</span>
+                                <div class="subtitles-controls">
+                                    <select id="subLanguageSelect" class="subtitles-select" disabled>
+                                        <option value="" disabled selected>No subtitles available</option>
+                                    </select>
+                                    <select id="subFormatSelect" class="subtitles-format-select">
+                                        <option value="srt" selected>SRT (.srt)</option>
+                                        <option value="vtt">VTT (.vtt)</option>
+                                        <option value="ass">ASS (.ass)</option>
+                                        <option value="lrc">LRC (.lrc)</option>
+                                    </select>
+                                    <button type="button" id="downloadSubtitlesBtn" class="btn chapters-download-btn" disabled data-translate="download">
+                                        Download
+                                    </button>
+                                </div>
+                            </div>
 
+                            <!-- Close App Toggle Grid -->
+                            <div class="home-advanced-toggles">
                                 <label class="home-toggle-card" for="quitChecked">
                                     <div class="home-toggle-info">
                                         <span id="quitTxt" class="home-toggle-title" data-translate="closeAppOnFinish">Close app when download finishes</span>
                                     </div>
                                     <div class="switch">
                                         <input type="checkbox" id="quitChecked" class="cb">
+                                        <span class="slider"></span>
+                                    </div>
+                                </label>
+                            </div>
+
+                            <!-- Compatible Mode Toggle -->
+                            <div class="home-advanced-toggles">
+                                <label class="home-toggle-card" for="compatibleModeChecked">
+                                    <div class="home-toggle-info">
+                                        <span class="home-toggle-title" data-translate="compatibleMode">Compatible mode (H.264 + AAC)</span>
+                                        <span class="home-toggle-desc" data-translate="compatibleModeDesc">Re-encode to H.264 + AAC for maximum device and app compatibility (WhatsApp, iMessage, etc.). Downloads will take longer.</span>
+                                    </div>
+                                    <div class="switch">
+                                        <input type="checkbox" id="compatibleModeChecked" class="cb">
                                         <span class="slider"></span>
                                     </div>
                                 </label>
@@ -548,7 +622,7 @@
                         <button id="playlistModeSelectiveBtn" class="mode-btn" type="button" data-translate="selectivePlaylist">Selective (Pick Videos)</button>
                     </div>
 
-                    <div class="path-picker-pill" id="playlistPathPicker" title="Change download location">
+                    <div class="path-picker-pill" id="playlistPathPicker" title="Change download location" data-translate-title="selectDownloadLocation">
                         <svg class="pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
                         </svg>
@@ -556,8 +630,9 @@
                     </div>
                 </div>
 
+                <div class="mode-stack playlist-mode-stack">
                 <!-- Batch Playlist Mode Container -->
-                <div id="playlistBatchSection">
+                <div id="playlistBatchSection" class="mode-panel">
                     <button id="pasteLink">
                         <span id="pasteTextPlaylist" data-translate="pastePlaylistLinkTooltip">Click to paste playlist link from clipboard</span>
                         <span class="paste-keys">
@@ -592,7 +667,7 @@
                                 </svg>
                                 <span class="playlist-menu-header-title" data-translate="batchPlaylist">Batch (All)</span>
                             </div>
-                            <button id="closeHiddenPlaylist" class="playlist-close-btn" title="Close" aria-label="Close" type="button">
+                            <button id="closeHiddenPlaylist" class="playlist-close-btn" title="Close" aria-label="Close" type="button" data-translate-title="close">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                                     <line x1="18" y1="6" x2="6" y2="18"></line>
                                     <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -631,8 +706,9 @@
                             </div>
                         </div>
 
+                        <div class="mode-stack">
                         <!-- Video Configuration Box -->
-                        <div id="videoBox" class="playlist-config-box">
+                        <div id="videoBox" class="playlist-config-box mode-panel">
                             <div class="playlist-options-grid">
                                 <div class="playlist-option-card">
                                     <div class="playlist-option-header">
@@ -693,7 +769,7 @@
                         </div>
 
                         <!-- Audio Configuration Box -->
-                        <div id="audioBox" class="playlist-config-box" style="display: none;">
+                        <div id="audioBox" class="playlist-config-box mode-panel" hidden>
                             <div class="playlist-options-grid">
                                 <div class="playlist-option-card">
                                     <div class="playlist-option-header">
@@ -756,6 +832,8 @@
                             </div>
                         </div>
 
+                        </div>
+
                         <!-- More Options (Advanced Toggle) -->
                         <div class="playlist-advanced-toggle-wrapper">
                             <button id="advancedToggle" class="playlist-advanced-toggle-btn" type="button">
@@ -791,12 +869,12 @@
                                     </div>
                                     <div class="playlist-range-inputs">
                                         <div class="playlist-range-input-group">
-                                            <span class="playlist-range-badge">Start</span>
+                                            <span class="playlist-range-badge" data-translate="start">Start</span>
                                             <input type="number" id="playlistIndex" class="input playlist-number-input" placeholder="1" min="1">
                                         </div>
                                         <span class="playlist-range-separator">→</span>
                                         <div class="playlist-range-input-group">
-                                            <span class="playlist-range-badge">End</span>
+                                            <span class="playlist-range-badge" data-translate="end">End</span>
                                             <input type="number" id="playlistEnd" class="input playlist-number-input" placeholder="Max" min="1">
                                         </div>
                                     </div>
@@ -855,12 +933,27 @@
                             <button class="playlist-btn-status" id="openDownloads" data-translate="openDownloadFolder" style="display: none;">Open download folder</button>
                             <button class="playlist-btn-status danger-btn" id="stopDownload" data-translate="cancel" style="display: none;">Cancel</button>
                         </div>
+                        <div id="playlistBatchProgressCard" class="overall-progress-card" style="display: none;">
+                            <div class="overall-progress-header">
+                                <div class="overall-progress-info">
+                                    <span class="overall-progress-title" data-translate="overallProgress">Overall Progress</span>
+                                    <span class="overall-progress-status" id="playlistBatchProgressStatus">0 / 0 (0%)</span>
+                                </div>
+                                <button type="button" class="autoscroll-toggle-btn active" id="playlistBatchAutoScrollBtn" title="Auto-scroll to current item">
+                                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v14M5 10l7 7 7-7"/><path d="M4 21h16"/></svg>
+                                    <span data-translate="autoScroll">Auto-scroll</span>
+                                </button>
+                            </div>
+                            <div class="custom-progress overall-progress-track">
+                                <div class="custom-progress-fill overall-progress-fill" id="playlistBatchProgressFill" style="width: 0%;"></div>
+                            </div>
+                        </div>
                     </div>
                     <div id="listPlaylist"></div>
                 </div>
 
                 <!-- Selective Playlist Mode Container -->
-                <div id="playlistSelectiveSection" style="display: none;">
+                <div id="playlistSelectiveSection" class="mode-panel" hidden>
                     <div id="selectivePasteWrapper">
                         <button id="pasteLinkSelective">
                             <span id="pasteTextPlaylistSelective" data-translate="pastePlaylistLinkTooltip">Click to paste playlist link from clipboard</span>
@@ -923,7 +1016,8 @@
                                     <button id="selectiveBulkAudioBtn" class="preset-toggle-btn" type="button" data-translate="audio">Audio</button>
                                 </div>
 
-                                <div id="selectiveBulkVideoOptions" class="selective-bulk-options">
+                                <div class="mode-stack">
+                                <div id="selectiveBulkVideoOptions" class="selective-bulk-options mode-panel">
                                     <select id="selectiveBulkResSelect" class="preset-select">
                                         <option value="best">Best</option>
                                         <option value="4320">8K (4320p)</option>
@@ -943,7 +1037,7 @@
                                     </select>
                                 </div>
 
-                                <div id="selectiveBulkAudioOptions" class="selective-bulk-options" style="display: none;">
+                                <div id="selectiveBulkAudioOptions" class="selective-bulk-options mode-panel" hidden>
                                     <select id="selectiveBulkAudioExtSelect" class="preset-select">
                                         <option value="mp3" selected>MP3</option>
                                         <option value="m4a">M4A</option>
@@ -952,6 +1046,8 @@
                                         <option value="flac">FLAC</option>
                                         <option value="alac">ALAC</option>
                                     </select>
+                                </div>
+
                                 </div>
 
                                 <button id="selectiveApplyBulkBtn" class="batch-action-btn secondary-btn compact-btn" type="button" data-translate="apply">Apply</button>
@@ -967,9 +1063,27 @@
                             </div>
                         </div>
 
+                        <!-- Overall Progress Card for Selective Mode -->
+                        <div id="selectiveOverallProgressCard" class="overall-progress-card" style="display: none;">
+                            <div class="overall-progress-header">
+                                <div class="overall-progress-info">
+                                    <span class="overall-progress-title" data-translate="overallProgress">Overall Progress</span>
+                                    <span class="overall-progress-status" id="selectiveProgressStatus">0 / 0 (0%)</span>
+                                </div>
+                                <button type="button" class="autoscroll-toggle-btn active" id="selectiveAutoScrollBtn" title="Auto-scroll to current item">
+                                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v14M5 10l7 7 7-7"/><path d="M4 21h16"/></svg>
+                                    <span data-translate="autoScroll">Auto-scroll</span>
+                                </button>
+                            </div>
+                            <div class="custom-progress overall-progress-track">
+                                <div class="custom-progress-fill overall-progress-fill" id="selectiveProgressFill" style="width: 0%;"></div>
+                            </div>
+                        </div>
+
                         <!-- Videos List Container -->
                         <div id="selectiveItemsList" class="selective-items-list"></div>
                     </div>
+                </div>
                 </div>
             </section>
 
@@ -1050,6 +1164,7 @@
                                     <option value="unchanged" data-translate="unchanged">Unchanged</option>
                                     <option value="mp4">mp4</option>
                                     <option value="mkv">mkv</option>
+                                    <option value="no-video">No video</option>
                                 </select>
                             </div>
 
@@ -1143,9 +1258,6 @@
                         <div class="search-wrapper">
                             <span class="search-icon">&#128269;</span>
                             <input type="search" data-translate-placeholder="searchSettings" id="settingsSearch" placeholder="Search settings...">
-                        </div>
-                        <div id="top">
-                            <a id="restart" class="btn redBtn" data-translate="restartApp">Restart app</a>
                         </div>
                     </div>
                     <nav class="tab-container">
@@ -1253,6 +1365,19 @@
                         <section class="settings-section">
                             <div class="prefBox">
                                 <div class="pref-label-group">
+                                    <span id="autoScrollTxt" data-translate="autoScrollDownloads">Auto-scroll downloads</span>
+                                    <p class="pref-subtitle" data-translate="autoScrollSubtitle">Automatically scroll to follow items currently downloading</p>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" id="autoScrollDownloads" checked>
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </section>
+
+                        <section class="settings-section">
+                            <div class="prefBox">
+                                <div class="pref-label-group">
                                     <span data-translate="globalHotkeyEnabled">Enable global hotkey</span>
                                     <p class="pref-subtitle" data-translate="globalHotkeyDesc">Brings the app to focus and pastes your clipboard URL</p>
                                 </div>
@@ -1263,7 +1388,7 @@
                             </div>
                             <div class="prefBox" id="hotkeyInputBox">
                                 <span data-translate="customizeHotkey">Shortcut</span>
-                                <div id="hotkeyRecorder" class="hotkey-recorder" tabindex="0" role="button" title="Click to record shortcut"></div>
+                                <div id="hotkeyRecorder" class="hotkey-recorder" tabindex="0" role="button" title="Click to record shortcut" data-translate-title="hotkeyClickToRecord"></div>
                             </div>
                         </section>
 
@@ -1344,6 +1469,14 @@
                                 <span id="showMoreFormatsTxt" data-translate="showMoreFormatOptions">Show more format options</span>
                                 <label class="switch">
                                     <input type="checkbox" id="showMoreFormats">
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+
+                            <div class="prefBox">
+                                <span id="embedThumbnailTxt" data-translate="embedThumbnail">Embed thumbnail</span>
+                                <label class="switch">
+                                    <input type="checkbox" id="embedThumbnail">
                                     <span class="slider"></span>
                                 </label>
                             </div>
@@ -1486,26 +1619,61 @@
                             </div>
                         </section>
 
-                        <section class="settings-section">
-                            <div class="prefBox">
-                                <span id="proxyTitle" data-translate="proxy">Proxy</span>
-                                <select id="proxyMode">
-                                    <option value="none" data-translate="none">None</option>
-                                    <option value="system" data-translate="proxySystem">System</option>
-                                    <option value="custom" data-translate="proxyCustom">Custom</option>
-                                </select>
-                            </div>
+                        <section class="settings-section" id="networkProxySection">
+                            <div class="proxy-card" id="proxyCard">
+                                <div class="prefBox proxy-header">
+                                    <div class="proxy-title-text">
+                                        <span id="proxyTitle" class="proxy-main-title" data-translate="networkProxy">Network Proxy</span>
+                                        <span class="proxy-subtitle" data-translate="networkProxyDesc">Route downloads through a proxy server</span>
+                                    </div>
+                                </div>
 
-                            <div class="prefBox" id="systemProxyBox" style="display: none;">
-                                <span id="systemProxyTxt" data-translate="systemProxy">System Proxy</span>
-                                <span id="systemProxyVal" style="color: var(--color-subtext, #888); font-family: monospace; font-size: 0.95rem; user-select: text;">Checking...</span>
-                            </div>
+                                <div class="proxy-type-row">
+                                    <div class="proxy-type-info">
+                                        <span class="proxy-row-label" data-translate="proxyType">Proxy Type</span>
+                                        <span class="proxy-row-desc" id="proxyTypeDesc" data-translate="proxyTypeDesc">HTTP or SOCKS5 proxy</span>
+                                    </div>
+                                    <select id="proxyMode" class="proxy-select">
+                                        <option value="none" data-translate="none">None</option>
+                                        <option value="system" data-translate="proxySystem">System</option>
+                                        <option value="socks5">SOCKS5</option>
+                                        <option value="socks5h">SOCKS5 (Remote DNS)</option>
+                                        <option value="http">HTTP</option>
+                                        <option value="https">HTTPS</option>
+                                        <option value="custom" style="display: none;" data-translate="proxyCustom">Custom</option>
+                                    </select>
+                                </div>
 
-                            <div class="prefBox" id="customProxyBox" style="display: none;">
-                                <span id="customProxyTxt" data-translate="customProxy">Custom Proxy URL</span>
-                                <input type="text" id="proxyTxt" placeholder="http://localhost:8080"
-                                    pattern="^(https?:\/\/|socks5:\/\/)?[a-zA-Z0-9.\-]+:\d+$"
-                                    title="Examples: localhost:8080, http://localhost:8080, https://example.com:443, socks5://127.0.0.1:9050">
+                                <div class="prefBox proxy-status-row" id="systemProxyBox" style="display: none;">
+                                    <span id="systemProxyTxt" data-translate="systemProxy">System Proxy</span>
+                                    <span id="systemProxyVal" class="proxy-system-val">Checking...</span>
+                                </div>
+
+                                <div class="proxy-custom-fields" id="customProxyBox" style="display: none;">
+                                    <div class="proxy-input-row proxy-host-port-row">
+                                        <div class="proxy-field-group proxy-host-group">
+                                            <label class="proxy-input-label" for="proxyHost" data-translate="proxyHost">Host</label>
+                                            <input type="text" id="proxyHost" class="proxy-input" placeholder="127.0.0.1" spellcheck="false" autocomplete="off">
+                                        </div>
+                                        <div class="proxy-field-group proxy-port-group">
+                                            <label class="proxy-input-label" for="proxyPort" data-translate="proxyPort">Port</label>
+                                            <input type="text" id="proxyPort" class="proxy-input" placeholder="8080" spellcheck="false" autocomplete="off">
+                                        </div>
+                                    </div>
+
+                                    <div class="proxy-input-row proxy-auth-row">
+                                        <div class="proxy-field-group">
+                                            <label class="proxy-input-label" for="proxyUsername" data-translate="proxyUsername">Username (optional)</label>
+                                            <input type="text" id="proxyUsername" class="proxy-input" placeholder="username" spellcheck="false" autocomplete="off">
+                                        </div>
+                                        <div class="proxy-field-group">
+                                            <label class="proxy-input-label" for="proxyPassword" data-translate="proxyPassword">Password (optional)</label>
+                                            <input type="password" id="proxyPassword" class="proxy-input" placeholder="password" spellcheck="false" autocomplete="off">
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <input type="hidden" id="proxyTxt">
                             </div>
                         </section>
 
@@ -1688,7 +1856,42 @@
                 </main>
             </section>
 
-            <!-- View 7: About -->
+            <!-- View 7: Logs -->
+            <section id="view-logs" class="page-view hidden">
+                <div class="logs-container">
+                    <div class="logs-header">
+                        <div class="logs-title-wrap">
+                            <h2 class="logs-title" data-translate="logs">Logs</h2>
+                            <span class="logs-count-badge" id="logsCountBadge">0 entries</span>
+                        </div>
+                        <div class="logs-actions">
+                            <button class="about-link-btn about-link-primary" id="reportIssueBtn">
+                                <svg viewBox="0 0 24 24"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
+                                <span data-translate="reportIssue">Report Issue on GitHub</span>
+                            </button>
+                            <button class="about-link-btn about-link-secondary" id="copyLogsBtn">
+                                <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                                <span data-translate="copyLogs">Copy Logs</span>
+                            </button>
+                            <button class="about-link-btn about-link-secondary" id="clearLogsBtn">
+                                <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                                <span data-translate="clearLogs">Clear Logs</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="logs-sysinfo-bar" id="logsSysInfoBar"></div>
+
+                    <div class="logs-viewer-wrap">
+                        <div id="logsConsole" class="logs-console" tabindex="0">
+                            <div class="logs-empty" id="logsEmptyState" data-translate="noLogsYet">No logs recorded yet.</div>
+                        </div>
+                    </div>
+                    <div id="logsToast" class="logs-toast" style="display: none;"></div>
+                </div>
+            </section>
+
+            <!-- View 8: About -->
             <section id="view-about" class="page-view hidden">
                 <div class="about-hero">
                     <div class="about-logo-wrap">
@@ -1773,7 +1976,7 @@
                     </div>
                     <span id="appUpdateDate" class="app-update-date"></span>
                 </div>
-                <button class="app-update-close" id="appUpdateCloseBtn" aria-label="Close" title="Close">&times;</button>
+                <button class="app-update-close" id="appUpdateCloseBtn" aria-label="Close" title="Close" data-translate-title="close">&times;</button>
             </div>
             <div class="app-update-body">
                 <div class="app-update-notes-wrapper">

@@ -3,12 +3,18 @@ import {
 	escapeHtml,
 	showPopup,
 	formatTime,
+	timeToSeconds,
 	formatVideoCodec,
 	formatBitrate,
 	formatHasAudio,
 	findFfmpeg,
 	ensureFfmpegLibsLoadable,
 	getJsRuntimePath,
+	buildCodecFilter,
+	isAutoScrollEnabled,
+	setAutoScrollEnabled,
+	scrollItemIntoView,
+	parseCustomArgs,
 } from "./utils.js";
 import {selectVideo, selectAudio} from "./index.js";
 
@@ -77,6 +83,13 @@ const CONSTANTS = {
 		VIDEO_DOWNLOAD_BTN: "videoDownload",
 		AUDIO_DOWNLOAD_BTN: "audioDownload",
 		EXTRACT_BTN: "extractBtn",
+		// Chapters
+		CHAPTERS_SECTION: "chaptersSection",
+		CHAPTERS_LIST: "chaptersList",
+		CHAPTERS_BADGE: "chaptersBadge",
+		CHAPTERS_SELECT_ALL_BTN: "chaptersSelectAllBtn",
+		CHAPTERS_DESELECT_ALL_BTN: "chaptersDeselectAllBtn",
+		DOWNLOAD_CHAPTERS_BTN: "downloadChaptersBtn",
 		// Audio Extraction
 		EXTRACT_SELECTION: "extractSelection",
 		EXTRACT_QUALITY_SELECT: "extractQualitySelect",
@@ -89,7 +102,12 @@ const CONSTANTS = {
 		MAX_SLIDER: "max-slider",
 		SLIDER_RANGE_HIGHLIGHT: "range-highlight",
 		SUB_CHECKED: "subChecked",
+		SUB_LANGUAGE_SELECT: "subLanguageSelect",
+		SUB_FORMAT_SELECT: "subFormatSelect",
+		DOWNLOAD_SUBTITLES_BTN: "downloadSubtitlesBtn",
+		SUBTITLES_BADGE: "subtitlesBadge",
 		QUIT_CHECKED: "quitChecked",
+		COMPATIBLE_MODE_CHECKED: "compatibleModeChecked",
 		// Popups
 		POPUP_BOX: "popupBox",
 		POPUP_BOX_MAC: "popupBoxMac",
@@ -145,6 +163,7 @@ const CONSTANTS = {
 		PREFERRED_AUDIO_QUALITY: "preferredAudioQuality",
 		PREFERRED_VIDEO_CODEC: "preferredVideoCodec",
 		SHOW_MORE_FORMATS: "showMoreFormats",
+		EMBED_THUMBNAIL: "embedThumbnail",
 		COOKIE_SOURCE: "cookieSource",
 		NETSCAPE_COOKIES: "netscapeCookies",
 		BROWSER_COOKIES: "browser",
@@ -158,6 +177,7 @@ const CONSTANTS = {
 		YT_DLP_SOURCE: "ytdlpSource",
 		AUTO_DOWNLOAD_ON_PASTE: "autoDownloadOnPaste",
 		CONCURRENT_FRAGMENTS: "concurrentFragments",
+		COMPATIBLE_MODE: "compatibleMode",
 	},
 	// yt-dlp source selectable in preferences.
 	// "nightly": app-managed standalone binary kept on the nightly channel.
@@ -179,6 +199,7 @@ class YtDownloaderApp {
 			maxActiveDownloads: 5,
 			currentDownloads: 0,
 			isFetchingInfo: false,
+			isUpdatingYtDlp: false,
 			// Video metadata
 			videoInfo: {
 				title: "",
@@ -187,6 +208,7 @@ class YtDownloaderApp {
 				duration: 0,
 				extractor_key: "",
 				url: "",
+				chapters: [],
 			},
 			// Download options
 			downloadOptions: {
@@ -201,6 +223,7 @@ class YtDownloaderApp {
 				audioQuality: "",
 				videoCodec: "avc1",
 				showMoreFormats: false,
+				embedThumbnail: true,
 				proxyMode: "system",
 				proxy: "",
 				cookieSource: "none",
@@ -294,6 +317,7 @@ class YtDownloaderApp {
 			this._syncPresetDefaultsFromPreferences();
 			this._updateAutoModeUI();
 			this._updateEmptyStateUI();
+			this.isInitialized = true;
 		} catch (error) {
 			console.error("Initialization failed:", error);
 			$(CONSTANTS.DOM_IDS.INCORRECT_MSG).textContent = error.message;
@@ -885,25 +909,57 @@ class YtDownloaderApp {
 	}
 
 	/**
+	 * Shows or hides the centered fullscreen blocking popup used during yt-dlp downloads/updates.
+	 * @param {boolean} visible Whether the blocking popup should be shown.
+	 * @param {string} [message=""] Message to display inside the popup.
+	 */
+	_setBlockingPopup(visible, message = "") {
+		const popupBox = $(CONSTANTS.DOM_IDS.POPUP_BOX);
+		if (!popupBox) return;
+		if (!visible) {
+			popupBox.style.display = "none";
+			return;
+		}
+		const popupSvg = $(CONSTANTS.DOM_IDS.POPUP_SVG);
+		const popupMsg =
+			$(CONSTANTS.DOM_IDS.POPUP_MESSAGE) ||
+			document.querySelector("#popupBox p");
+		const progressEl = $(CONSTANTS.DOM_IDS.YTDLP_DOWNLOAD_PROGRESS);
+		const popupHint = $(CONSTANTS.DOM_IDS.POPUP_HINT);
+		const popupActions = $(CONSTANTS.DOM_IDS.POPUP_ACTIONS);
+
+		popupBox.style.display = "block";
+		if (popupSvg) popupSvg.style.display = "flex";
+		if (popupActions) popupActions.style.display = "none";
+		if (popupHint) popupHint.style.display = "none";
+		if (popupMsg) popupMsg.textContent = message;
+		if (progressEl) progressEl.textContent = "";
+		if (
+			document.activeElement &&
+			typeof document.activeElement.blur === "function"
+		) {
+			document.activeElement.blur();
+		}
+	}
+
+	/**
 	 * yt-dlp background update
 	 */
 	_runBackgroundUpdate(executablePath, isMacOS) {
 		try {
+			const spawnFn =
+				window.electronAPI?.isTest && window.__mockSpawn
+					? window.__mockSpawn
+					: spawn;
+
+			let updateProc;
 			if (isMacOS) {
 				const brewPaths = [
 					"/opt/homebrew/bin/brew",
 					"/usr/local/bin/brew",
 				];
 				const brewExec = brewPaths.find((p) => existsSync(p)) || "brew";
-
-				const brewUpdate = spawn(brewExec, ["upgrade", "yt-dlp"]);
-
-				brewUpdate.on("error", (err) =>
-					console.error("Failed to run 'brew upgrade yt-dlp':", err),
-				);
-				brewUpdate.stdout.on("data", (data) =>
-					console.log("yt-dlp brew update:", data.toString()),
-				);
+				updateProc = spawnFn(brewExec, ["upgrade", "yt-dlp"]);
 			} else {
 				// Only self-update binaries we manage in ~/.ytDownloader.
 				// A system yt-dlp (apt/pip/etc.) rejects `-U` and is updated
@@ -919,31 +975,71 @@ class YtDownloaderApp {
 				const releaseChannel =
 					localStorage.getItem("ytdlpChannel") || "nightly";
 
-				const updateProc = spawn(executablePath, [
+				updateProc = spawnFn(executablePath, [
 					"--update-to",
 					releaseChannel,
 				]);
+			}
 
-				updateProc.on("error", (err) =>
-					console.error(
-						"Failed to run background yt-dlp update:",
-						err,
-					),
+			let stdoutBuffer = "";
+			let hasStartedUpdate = false;
+			let didUpdate = false;
+			let finished = false;
+
+			const startUpdating = () => {
+				if (hasStartedUpdate || finished) return;
+				hasStartedUpdate = true;
+				this.state.isUpdatingYtDlp = true;
+				this._setBlockingPopup(true, i18n.__("updatingYtdlp"));
+			};
+
+			const finishUpdating = (succeeded) => {
+				if (finished) return;
+				finished = true;
+				if (hasStartedUpdate) {
+					this.state.isUpdatingYtDlp = false;
+					this._setBlockingPopup(false);
+					this._showPopup(
+						i18n.__(succeeded ? "updatedYtdlp" : "updateError"),
+						!succeeded,
+					);
+				}
+			};
+
+			updateProc.on("error", (err) => {
+				console.error("Failed to run background yt-dlp update:", err);
+				finishUpdating(false);
+			});
+
+			updateProc.stdout?.on("data", (data) => {
+				const output = data.toString();
+				stdoutBuffer += output;
+				console.log(
+					isMacOS ? "yt-dlp brew update:" : "yt-dlp update check:",
+					output,
 				);
 
-				updateProc.stdout.on("data", (data) => {
-					const output = data.toString();
-					console.log("yt-dlp update check:", output);
-
-					if (output.toLowerCase().includes("updating to")) {
-						this._showPopup(i18n.__("updatingYtdlp"));
-					} else if (
-						output.toLowerCase().includes("updated yt-dlp to")
+				const lower = stdoutBuffer.toLowerCase();
+				if (isMacOS) {
+					if (
+						lower.includes("==> downloading") ||
+						lower.includes("==> upgrading")
 					) {
-						this._showPopup(i18n.__("updatedYtdlp"));
+						startUpdating();
 					}
-				});
-			}
+				} else {
+					if (lower.includes("updating to")) {
+						startUpdating();
+					}
+					if (lower.includes("updated yt-dlp to")) {
+						didUpdate = true;
+					}
+				}
+			});
+
+			updateProc.on("close", (code) => {
+				finishUpdating(isMacOS ? code === 0 : didUpdate || code === 0);
+			});
 		} catch (err) {
 			console.warn("Error initiating background update:", err);
 		}
@@ -1009,14 +1105,7 @@ class YtDownloaderApp {
 		};
 
 		const showDownloadingState = () => {
-			if (popupBox) popupBox.style.display = "block";
-			if (popupSvg) popupSvg.style.display = "flex";
-			if (popupActions) popupActions.style.display = "none";
-			if (popupHint) popupHint.style.display = "none";
-			if (popupMsg) {
-				popupMsg.textContent = i18n.__("downloadingNecessaryFilesWait");
-			}
-			if (progressEl) progressEl.textContent = "";
+			this._setBlockingPopup(true, i18n.__("downloadingNecessaryFilesWait"));
 		};
 
 		const tryDownload = async () => {
@@ -1251,6 +1340,10 @@ class YtDownloaderApp {
 			localStorage.getItem(
 				CONSTANTS.LOCAL_STORAGE_KEYS.SHOW_MORE_FORMATS,
 			) === "true";
+		prefs.embedThumbnail =
+			localStorage.getItem(
+				CONSTANTS.LOCAL_STORAGE_KEYS.EMBED_THUMBNAIL,
+			) !== "false";
 		prefs.proxyMode =
 			localStorage.getItem(CONSTANTS.LOCAL_STORAGE_KEYS.PROXY_MODE) ||
 			(localStorage.getItem(CONSTANTS.LOCAL_STORAGE_KEYS.PROXY)
@@ -1269,8 +1362,6 @@ class YtDownloaderApp {
 				);
 				if (systemProxy) {
 					prefs.proxy = systemProxy;
-
-					console.log("Using system proxy:", systemProxy);
 				}
 			} catch (err) {
 				console.error("Failed to get system proxy:", err);
@@ -1410,8 +1501,8 @@ class YtDownloaderApp {
 		// Batch controls listeners
 		document
 			.getElementById("pasteBatchClipboardBtn")
-			?.addEventListener("click", () => {
-				const text = clipboard.readText();
+			?.addEventListener("click", async () => {
+				const text = await clipboard.readText();
 				const textarea = document.getElementById("batchUrlsInput");
 				if (textarea) textarea.value = text;
 			});
@@ -1461,6 +1552,25 @@ class YtDownloaderApp {
 				}
 			},
 		);
+		document.addEventListener(
+			"keydown",
+			(event) => {
+				if (!this.state.isUpdatingYtDlp) return;
+				const key = event.key?.toLowerCase();
+				if (
+					key === "tab" ||
+					key === "enter" ||
+					key === " " ||
+					key === "escape" ||
+					((event.ctrlKey || (event.metaKey && platform() === "darwin")) &&
+						(key === "v" || event.code === "KeyV"))
+				) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			},
+			true,
+		);
 		document.addEventListener("keydown", (event) => {
 			const viewHome = document.getElementById("view-home");
 			if (!viewHome || viewHome.classList.contains("hidden")) return;
@@ -1503,6 +1613,26 @@ class YtDownloaderApp {
 			this.handleDownloadRequest("extract"),
 		);
 
+		// Chapters actions
+		$(CONSTANTS.DOM_IDS.CHAPTERS_SELECT_ALL_BTN)?.addEventListener(
+			"click",
+			() => this._toggleAllChapters(true),
+		);
+		$(CONSTANTS.DOM_IDS.CHAPTERS_DESELECT_ALL_BTN)?.addEventListener(
+			"click",
+			() => this._toggleAllChapters(false),
+		);
+		$(CONSTANTS.DOM_IDS.DOWNLOAD_CHAPTERS_BTN)?.addEventListener(
+			"click",
+			() => this._downloadSelectedChapters(),
+		);
+
+		// Subtitles action
+		$(CONSTANTS.DOM_IDS.DOWNLOAD_SUBTITLES_BTN)?.addEventListener(
+			"click",
+			() => this._downloadSubtitles(),
+		);
+
 		// UI controls
 		$(CONSTANTS.DOM_IDS.CLOSE_HIDDEN_BTN)?.addEventListener("click", () =>
 			this._hideInfoPanel(),
@@ -1516,15 +1646,29 @@ class YtDownloaderApp {
 		);
 
 		// Error details
-		$(CONSTANTS.DOM_IDS.ERROR_DETAILS)?.addEventListener("click", (e) => {
+		$(CONSTANTS.DOM_IDS.ERROR_DETAILS)?.addEventListener("click", async (e) => {
 			// @ts-ignore
-			clipboard.writeText(e.target.innerText);
+			await clipboard.writeText(e.target.innerText);
 			this._showPopup(i18n.__("copiedText"), false);
 		});
 
 		$(CONSTANTS.DOM_IDS.QUIT_APP_BTN)?.addEventListener("click", () => {
 			ipcRenderer.send("quit", "quit");
 		});
+
+		$(CONSTANTS.DOM_IDS.COMPATIBLE_MODE_CHECKED)?.addEventListener(
+			"change",
+			(e) => {
+				const outputFormatSelect = $(
+					CONSTANTS.DOM_IDS.HOME_OUTPUT_FORMAT_SELECT,
+				);
+				if (outputFormatSelect) {
+					// @ts-ignore
+					outputFormatSelect.disabled = e.target.checked;
+					if (e.target.checked) outputFormatSelect.value = "mp4";
+				}
+			},
+		);
 
 		// IPC listeners
 		ipcRenderer.on("link", (event, text) => this.getInfo(text));
@@ -1572,6 +1716,7 @@ class YtDownloaderApp {
 	 * @param {string} query The search terms.
 	 */
 	async searchYoutube(query) {
+		if (this.state.isUpdatingYtDlp) return;
 		this._resetUIForNewLink();
 		$(CONSTANTS.DOM_IDS.SEARCH_RESULTS).innerHTML = "";
 
@@ -1738,21 +1883,34 @@ class YtDownloaderApp {
 	/**
 	 * Pastes URL from clipboard and initiates fetching video info.
 	 */
-	pasteAndGetInfo() {
+	async pasteAndGetInfo() {
+		if (this.state.isUpdatingYtDlp) return;
 		const pasteBtn = $(CONSTANTS.DOM_IDS.PASTE_URL_BTN);
 		if (pasteBtn && pasteBtn.disabled) return;
 		if (this.state.isFetchingInfo) return;
-		this.getInfo(clipboard.readText());
+		this.state.isFetchingInfo = true;
+		if (pasteBtn) pasteBtn.disabled = true;
+		try {
+			const text = await clipboard.readText();
+			this.getInfo(text, true);
+		} catch (error) {
+			this.state.isFetchingInfo = false;
+			if (pasteBtn) pasteBtn.disabled = false;
+		}
 	}
 
 	/**
 	 * Fetches video metadata from a given URL.
 	 * @param {string} url The video URL.
+	 * @param {boolean} [isFromPaste=false] Whether the request originated from paste button.
 	 */
-	async getInfo(url) {
+	async getInfo(url, isFromPaste = false) {
+		if (this.state.isUpdatingYtDlp) return;
 		const pasteBtn = $(CONSTANTS.DOM_IDS.PASTE_URL_BTN);
-		if (pasteBtn && pasteBtn.disabled) return;
-		if (this.state.isFetchingInfo) return;
+		if (!isFromPaste) {
+			if (pasteBtn && pasteBtn.disabled) return;
+			if (this.state.isFetchingInfo) return;
+		}
 
 		this.state.isFetchingInfo = true;
 		if (pasteBtn) pasteBtn.disabled = true;
@@ -1770,6 +1928,13 @@ class YtDownloaderApp {
 			return;
 		}
 
+		if (this.isPlaylistUrl(safeUrl)) {
+			this.state.isFetchingInfo = false;
+			if (pasteBtn) pasteBtn.disabled = false;
+			this._redirectToPlaylist(safeUrl);
+			return;
+		}
+
 		await this._loadSettings(safeUrl);
 		this._defaultVideoToggle();
 		this._resetUIForNewLink();
@@ -1778,7 +1943,13 @@ class YtDownloaderApp {
 
 		try {
 			const metadata = await this._fetchVideoMetadata(safeUrl);
-			console.log(metadata);
+			console.log("yt-dlp video info fetched:", {
+				id: metadata.id,
+				title: metadata.title,
+				extractor: metadata.extractor_key,
+				duration: metadata.duration,
+				formatsCount: metadata.formats?.length || 0,
+			});
 
 			const isLive = Boolean(
 				metadata.is_live ||
@@ -1800,11 +1971,18 @@ class YtDownloaderApp {
 				duration: durationInt,
 				is_live: isLive,
 				extractor_key: metadata.extractor_key,
+				chapters: Array.isArray(metadata.chapters) ? metadata.chapters : [],
+				subtitles: metadata.subtitles || {},
+				automatic_captions: metadata.automatic_captions || {},
 				infoJsonPath: metadata._infoJsonPath || null,
 				infoJsonFetchedAt: metadata._infoJsonFetchedAt || null,
 			};
 			this.setVideoLength(durationInt);
 			this._populateFormatSelectors(metadata.formats || []);
+			this._populateSubtitles(
+				metadata.subtitles,
+				metadata.automatic_captions,
+			);
 
 			if (this.state.mode === "single" && this.state.isAutoMode) {
 				this.handleDownloadRequest(this.state.batchPreset.type);
@@ -1813,6 +1991,14 @@ class YtDownloaderApp {
 			}
 		} catch (error) {
 			console.log(error);
+			if (
+				error?.message &&
+				(error.message.includes("is a playlist") ||
+					error.message.includes("--flat-playlist"))
+			) {
+				this._redirectToPlaylist(url);
+				return;
+			}
 			if (
 				error.message.includes("js-runtimes") &&
 				error.message.includes("no such option")
@@ -1876,6 +2062,12 @@ class YtDownloaderApp {
 				presetFormat ||
 				this.state.batchPreset.format ||
 				(type === "video" ? "mp4" : "mp3"),
+			videoCodec:
+				this.state.preferences?.videoCodec ||
+				localStorage.getItem(
+					CONSTANTS.LOCAL_STORAGE_KEYS.PREFERRED_VIDEO_CODEC,
+				) ||
+				"avc1",
 			// Capture UI values at the moment of click
 			uiSnapshot: {
 				videoFormat: videoFormatVal,
@@ -1889,11 +2081,10 @@ class YtDownloaderApp {
 				outputFormat:
 					$(CONSTANTS.DOM_IDS.HOME_OUTPUT_FORMAT_SELECT)?.value ||
 					"auto",
+				compatibleMode:
+					$(CONSTANTS.DOM_IDS.COMPATIBLE_MODE_CHECKED)?.checked || false,
 			},
-			customArgs:
-				$("customArgsInputHome")?.value?.trim() ||
-				$(CONSTANTS.DOM_IDS.CUSTOM_ARGS_INPUT)?.value?.trim() ||
-				"",
+			customArgs: this._getCustomArgs(),
 		};
 
 		if (this.state.currentDownloads < this.state.maxActiveDownloads) {
@@ -2023,7 +2214,17 @@ class YtDownloaderApp {
 			if (statusEl) {
 				statusEl.textContent = i18n.__("downloading") || "Downloading...";
 				statusEl.classList.remove("status-error");
+				statusEl.onclick = null;
+				statusEl.onkeydown = null;
+				statusEl.removeAttribute("role");
+				statusEl.removeAttribute("tabindex");
+				statusEl.removeAttribute("title");
+				$(`${randomId}_errBtn`)?.remove();
+				$(`${randomId}_retryBtn`)?.remove();
+				$(`${randomId}_fill`)?.style.removeProperty("background");
 			}
+			const retryPauseBtn = $(`${randomId}_pause`);
+			if (retryPauseBtn) retryPauseBtn.style.display = "";
 			const pauseBtn = $(`${randomId}_pause`);
 			if (pauseBtn) {
 				pauseBtn.title = i18n.__("pause") || "Pause";
@@ -2092,16 +2293,42 @@ class YtDownloaderApp {
 			const str = data.toString();
 
 			const destMatch = str.match(/Destination:\s+([^\r\n]+)/);
-			if (destMatch)
-				actualFilePath = destMatch[1]
+			if (destMatch) {
+				let matched = destMatch[1]
 					.trim()
 					.replace(/(^["'])|(["']$)/g, "");
+				if (job?.type === "subtitles") {
+					const targetSubFormat =
+						job?.options?.subFormat || job?.uiSnapshot?.subFormat;
+					if (targetSubFormat) {
+						matched = matched.replace(/\.[^.]+$/, `.${targetSubFormat}`);
+					}
+				}
+				actualFilePath = matched;
+			}
 
 			const mergeMatch = str.match(/Merging formats into\s+([^\r\n]+)/);
 			if (mergeMatch)
 				actualFilePath = mergeMatch[1]
 					.trim()
 					.replace(/(^["'])|(["']$)/g, "");
+
+			if (job?.type === "subtitles") {
+				const subMatch = str.match(
+					/Writing video (?:subtitles|auto-generated subtitles) to:\s+([^\r\n]+)/,
+				);
+				if (subMatch) {
+					let matched = subMatch[1]
+						.trim()
+						.replace(/(^["'])|(["']$)/g, "");
+					const targetSubFormat =
+						job?.options?.subFormat || job?.uiSnapshot?.subFormat;
+					if (targetSubFormat) {
+						matched = matched.replace(/\.[^.]+$/, `.${targetSubFormat}`);
+					}
+					actualFilePath = matched;
+				}
+			}
 
 			const existMatch = str.match(
 				/\[download\]\s+([^\r\n]+)\s+has already been downloaded/,
@@ -2110,6 +2337,72 @@ class YtDownloaderApp {
 				actualFilePath = existMatch[1]
 					.trim()
 					.replace(/(^["'])|(["']$)/g, "");
+		});
+
+		const isTrimJob = Boolean(
+			job?.options?.rangeOption && job?.options?.rangeCmd,
+		);
+		let targetDuration = 0;
+		if (isTrimJob) {
+			const cleanRange = job.options.rangeCmd.replace(/^\*/, "");
+			const parts = cleanRange.split("-");
+			if (parts.length >= 2) {
+				const startSec = timeToSeconds(parts[0]);
+				const endSec =
+					parts[1] === "inf"
+						? Number(job.duration) || 0
+						: timeToSeconds(parts[1]);
+				if (endSec > startSec) {
+					targetDuration = endSec - startSec;
+				}
+			}
+		}
+
+		let lastFfmpegSpeed = "";
+		downloadProcess.ytDlpProcess.stderr?.on?.("data", (data) => {
+			if (controller?.isPaused || controller?.signal?.aborted) return;
+			const dataStr = data.toString();
+
+			if (isTrimJob) {
+				const timeMatches = [
+					...dataStr.matchAll(/time=\s*(\d+(?::\d+){1,2}(?:\.\d+)?)/g),
+				];
+				if (timeMatches.length > 0) {
+					const lastTime = timeMatches[timeMatches.length - 1][1];
+					const currentSeconds = timeToSeconds(lastTime);
+
+					const speedMatches = [
+						...dataStr.matchAll(/speed=\s*([0-9.]+(?:\s*x)?)/gi),
+					];
+					if (speedMatches.length > 0) {
+						const rawSpeed = speedMatches[speedMatches.length - 1][1].trim();
+						if (rawSpeed && rawSpeed !== "N/A") {
+							lastFfmpegSpeed = rawSpeed.endsWith("x")
+								? rawSpeed
+								: `${rawSpeed}x`;
+						}
+					}
+
+					if (targetDuration > 0 && Number.isFinite(currentSeconds)) {
+						const rawPercent = (currentSeconds / targetDuration) * 100;
+						if (Number.isFinite(rawPercent)) {
+							const percent = Math.min(
+								99,
+								Math.max(0, rawPercent),
+							);
+							this._updateProgressUI(randomId, {
+								percent,
+								currentSpeed: lastFfmpegSpeed,
+							});
+						}
+					} else if (lastTime) {
+						this._updateProgressUI(randomId, {
+							statusText: `${i18n.__("downloading") || "Downloading..."} ${lastTime}`,
+							currentSpeed: lastFfmpegSpeed,
+						});
+					}
+				}
+			}
 		});
 
 		downloadProcess
@@ -2291,7 +2584,10 @@ class YtDownloaderApp {
 			pauseBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>`;
 		}
 
-		if (this.state.currentDownloads < this.state.maxActiveDownloads) {
+		if (
+			this.state.currentDownloads < this.state.maxActiveDownloads &&
+			!(this._isChapterJob(job) && this._hasActiveChapterJob())
+		) {
 			this._startDownload(job, randomId);
 		} else {
 			const statusEl = $(`${randomId}_status`);
@@ -2395,6 +2691,16 @@ class YtDownloaderApp {
 		this._createDownloadUI(randomId, job, true);
 	}
 
+	_isChapterJob(job) {
+		return Boolean(job?.isChapter || job?.chapterTitle);
+	}
+
+	_hasActiveChapterJob() {
+		return Array.from(this.state.activeJobs.values()).some((j) =>
+			this._isChapterJob(j),
+		);
+	}
+
 	/**
 	 * Checks the queue and starts the next download if a slot is available.
 	 */
@@ -2403,7 +2709,13 @@ class YtDownloaderApp {
 			this.state.downloadQueue.length > 0 &&
 			this.state.currentDownloads < this.state.maxActiveDownloads
 		) {
-			const nextJob = this.state.downloadQueue.shift();
+			const hasActiveChapter = this._hasActiveChapterJob();
+			const nextIndex = this.state.downloadQueue.findIndex(
+				(job) => !(hasActiveChapter && this._isChapterJob(job)),
+			);
+			if (nextIndex === -1) return;
+
+			const [nextJob] = this.state.downloadQueue.splice(nextIndex, 1);
 
 			if (nextJob.isBatch && this.state.isBatchCancelled) {
 				if (nextJob.queueId && nextJob.queueId.startsWith("queue_")) {
@@ -2423,6 +2735,19 @@ class YtDownloaderApp {
 	}
 
 	/**
+	 * Returns combined custom yt-dlp arguments from preferences and home "More options".
+	 * @returns {string}
+	 */
+	_getCustomArgs() {
+		const globalArgs =
+			this.state.preferences?.customYtDlpArgs ||
+			localStorage.getItem(CONSTANTS.LOCAL_STORAGE_KEYS.YT_DLP_CUSTOM_ARGS) ||
+			"";
+		const homeArgs = $("customArgsInputHome")?.value?.trim() || "";
+		return [globalArgs, homeArgs].filter(Boolean).join(" ");
+	}
+
+	/**
 	 * Prepares the command-line arguments for yt-dlp based on the download job.
 	 * @param {object} job The download job object.
 	 * @returns {{downloadArgs: string[], tempFilePath: string}}
@@ -2439,7 +2764,15 @@ class YtDownloaderApp {
 			videoOutputTemplate = "%(title)s.%(ext)s",
 			audioOutputTemplate = "%(title)s.%(ext)s",
 			concurrentFragments = 1,
+			videoCodec = "avc1",
+			embedThumbnail = true,
 		} = this.state.preferences || {};
+
+		const shouldEmbedThumbnail =
+			embedThumbnail &&
+			localStorage.getItem(
+				CONSTANTS.LOCAL_STORAGE_KEYS.EMBED_THUMBNAIL,
+			) !== "false";
 
 		let format_id, ext, audioForVideoFormat_id, audioFormat;
 
@@ -2470,24 +2803,29 @@ class YtDownloaderApp {
 		let downloadArgs = [];
 
 		if (job.isBatch || job.isAuto) {
+			const isCompat = Boolean(uiSnapshot?.compatibleMode);
 			const presetQuality =
 				job.presetQuality || uiSnapshot.videoFormat || "1080";
 			const presetFormat =
-				job.presetFormat ||
-				uiSnapshot.audioFormat ||
-				(type === "video" ? "mp4" : "mp3");
+				isCompat
+					? "mp4"
+					: job.presetFormat ||
+					  uiSnapshot.audioFormat ||
+					  (type === "video" ? "mp4" : "mp3");
 			const isYouTube =
 				url &&
 				(url.includes("youtube.com/") || url.includes("youtu.be/"));
-			const canEmbedThumb = platform() !== "darwin";
+			const canEmbedThumb = shouldEmbedThumbnail && platform() !== "darwin";
 
 			if (type === "video") {
 				template = videoOutputTemplate;
+				const codecFilter = buildCodecFilter(job.videoCodec || videoCodec);
+
 				let formatArgs = [];
 				if (presetFormat === "mp4") {
 					formatArgs = [
 						"-f",
-						`bestvideo[height<=${presetQuality}]+bestaudio[ext=m4a]/best[height<=${presetQuality}]/best`,
+						`bestvideo[height<=${presetQuality}]${codecFilter}+bestaudio[ext=m4a]/bestvideo[height<=${presetQuality}]+bestaudio[ext=m4a]/best[height<=${presetQuality}]/best`,
 						"--merge-output-format",
 						"mp4",
 						// TODO: Consider doing a smart selection between remux/recode in future
@@ -2497,7 +2835,7 @@ class YtDownloaderApp {
 				} else if (presetFormat === "webm") {
 					formatArgs = [
 						"-f",
-						`bestvideo[height<=${presetQuality}]+bestaudio[ext=webm]/best[height<=${presetQuality}]/best`,
+						`bestvideo[height<=${presetQuality}]${codecFilter}+bestaudio[ext=webm]/bestvideo[height<=${presetQuality}]+bestaudio[ext=webm]/best[height<=${presetQuality}]/best`,
 						"--merge-output-format",
 						"webm",
 						"--recode-video",
@@ -2506,7 +2844,7 @@ class YtDownloaderApp {
 				} else {
 					formatArgs = [
 						"-f",
-						`bv*[height<=${presetQuality}]+ba/best[height<=${presetQuality}]/best`,
+						`bv*[height<=${presetQuality}]${codecFilter}+ba/bv*[height<=${presetQuality}]+ba/best[height<=${presetQuality}]/best`,
 						"--merge-output-format",
 						presetFormat || "mkv",
 					];
@@ -2589,7 +2927,19 @@ class YtDownloaderApp {
 				template = audioOutputTemplate;
 			}
 
-			if (rangeCmd) {
+			if (job.chapterTitle) {
+				const safeChapter = String(job.chapterTitle)
+					.replace(/[/\\?%*:|"<>]/g, "_")
+					.trim();
+				if (template.includes(".%(ext)s")) {
+					template = template.replace(
+						".%(ext)s",
+						` - ${safeChapter}.%(ext)s`,
+					);
+				} else {
+					template += ` - ${safeChapter}`;
+				}
+			} else if (rangeCmd && type !== "subtitles") {
 				let rangeTxt = rangeCmd.replace("*", "");
 				if (platform() === "win32")
 					rangeTxt = rangeTxt.replace(/:/g, "_");
@@ -2611,13 +2961,15 @@ class YtDownloaderApp {
 				template,
 			];
 
-			if (type === "audio") {
-				if (ext === "m4a" || ext === "mp3" || ext === "mp4") {
-					baseArgs.unshift("--embed-thumbnail");
-				}
-			} else if (type === "extract") {
-				if (ext === "mp3" || ext === "m4a") {
-					baseArgs.unshift("--embed-thumbnail");
+			if (shouldEmbedThumbnail) {
+				if (type === "audio") {
+					if (ext === "m4a" || ext === "mp3" || ext === "mp4") {
+						baseArgs.unshift("--embed-thumbnail");
+					}
+				} else if (type === "extract") {
+					if (ext === "mp3" || ext === "m4a") {
+						baseArgs.unshift("--embed-thumbnail");
+					}
 				}
 			}
 
@@ -2628,6 +2980,26 @@ class YtDownloaderApp {
 					uiSnapshot.extractFormat,
 					"--audio-quality",
 					uiSnapshot.extractQuality,
+					...singleOutputArgs,
+					...baseArgs,
+				];
+			} else if (type === "subtitles") {
+				const subFormat =
+					job.options?.subFormat || uiSnapshot.subFormat || "srt";
+				const subLang =
+					job.options?.subLang || uiSnapshot.subLang || "all";
+				ext = subFormat;
+				const isAll = subLang === "all";
+				downloadArgs = [
+					"--skip-download",
+					"--write-subs",
+					...(isAll ? [] : ["--write-auto-subs"]),
+					"--sub-format",
+					`${subFormat}/best`,
+					"--convert-subs",
+					subFormat,
+					"--sub-langs",
+					subLang,
 					...singleOutputArgs,
 					...baseArgs,
 				];
@@ -2645,25 +3017,39 @@ class YtDownloaderApp {
 
 		if (type === "video") {
 			const targetFormat = uiSnapshot?.outputFormat;
-			if (targetFormat && targetFormat !== "auto") {
+			if (uiSnapshot?.compatibleMode) {
+				ext = "mp4";
+				downloadArgs.push("--merge-output-format", "mp4");
+				downloadArgs.push("--recode-video", "mp4");
+				downloadArgs.push("--embed-metadata");
+
+				const compatCodecArgs =
+					"-c:v libx264 -preset fast -crf 23 -c:a aac -b:a 128k";
+				downloadArgs.push(
+					"--postprocessor-args",
+					`Metadata+ffmpeg_o:${compatCodecArgs}`,
+				);
+			} else if (targetFormat && targetFormat !== "auto") {
 				ext = targetFormat;
 				downloadArgs.push("--recode-video", targetFormat);
 				downloadArgs.push("--merge-output-format", targetFormat);
 			}
 		}
 
-		if (subs) downloadArgs.push(...subs.split(/\s+/));
-		if (subLangs) downloadArgs.push(...subLangs.split(/\s+/));
-		if (rangeOption) downloadArgs.push(rangeOption, rangeCmd);
+		if (type !== "subtitles") {
+			if (subs) downloadArgs.push(...subs.split(/\s+/));
+			if (subLangs) downloadArgs.push(...subLangs.split(/\s+/));
+			if (rangeOption) {
+				downloadArgs.push(rangeOption, rangeCmd, "--force-keyframes-at-cuts");
+			}
+		}
 
 		const customArgsString =
 			job.customArgs !== undefined
 				? job.customArgs
-				: $("customArgsInputHome")?.value?.trim() ||
-					$(CONSTANTS.DOM_IDS.CUSTOM_ARGS_INPUT)?.value?.trim() ||
-					"";
+				: this._getCustomArgs();
 		if (customArgsString) {
-			const customArgs = customArgsString.split(/\s+/);
+			const customArgs = parseCustomArgs(customArgsString);
 			downloadArgs.push(...customArgs);
 		}
 
@@ -2746,8 +3132,12 @@ class YtDownloaderApp {
 				new Error(`Download process exited with code ${code}.`),
 				randomId,
 				controller,
+				wasActive,
 			);
 			return;
+		} else {
+			this.state.activeJobs.delete(randomId);
+			this.state.pausedJobs.delete(randomId);
 		}
 
 		if (wasActive) {
@@ -2762,9 +3152,10 @@ class YtDownloaderApp {
 	/**
 	 * Handles an error during the download process.
 	 */
-	_handleDownloadError(error, randomId, controller = null) {
-		const wasActive = this.state.downloadControllers.delete(randomId);
-		if (wasActive) {
+	_handleDownloadError(error, randomId, controller = null, wasActive = false) {
+		const removedController = this.state.downloadControllers.delete(randomId);
+		const isActive = wasActive || removedController;
+		if (removedController) {
 			this.state.currentDownloads = Math.max(
 				0,
 				this.state.currentDownloads - 1,
@@ -2772,7 +3163,7 @@ class YtDownloaderApp {
 		}
 
 		if (controller?.isPaused) {
-			if (wasActive) this._processQueue();
+			if (isActive) this._processQueue();
 			return;
 		}
 
@@ -2784,30 +3175,108 @@ class YtDownloaderApp {
 			console.log(`Download ${randomId} was aborted.`);
 			this.state.activeJobs.delete(randomId);
 			this.state.pausedJobs.delete(randomId);
-			if (wasActive) {
+			if (isActive) {
 				this._processQueue();
 			}
 			return; // Don't treat user cancellation as an error
 		}
 
+		const failedJob = this.state.activeJobs.get(randomId);
 		this.state.activeJobs.delete(randomId);
 		this.state.pausedJobs.delete(randomId);
-		$(`${randomId}_pause`)?.remove();
+		const pauseBtn = $(`${randomId}_pause`);
+		if (pauseBtn) pauseBtn.style.display = "none";
 
 		console.error("Download Error:", error);
 		const statusEl = $(`${randomId}_status`) || $(`${randomId}_prog`);
 		const fillEl = $(`${randomId}_fill`);
 		const speedEl = $(`${randomId}_speed`);
+		const itemTitle = $(`${randomId}_title`)?.textContent || "Video";
+		const errorMessage = error?.message || String(error || "Unknown error");
+
 		if (statusEl) {
-			statusEl.textContent = i18n.__("errorHoverForDetails");
-			statusEl.title = error.message;
+			statusEl.textContent = i18n.__("errorClickForDetails");
+			statusEl.title = i18n.__("errorDetails") || "Error Details";
 			statusEl.classList.add("status-error");
+			statusEl.setAttribute("role", "button");
+			statusEl.setAttribute("tabindex", "0");
+			const openErr = () => this._showErrorModal(itemTitle, errorMessage);
+			statusEl.onclick = openErr;
+			statusEl.onkeydown = (e) => {
+				if (e.key === "Enter" || e.key === " ") {
+					e.preventDefault();
+					openErr();
+				}
+			};
 		}
 		if (speedEl) speedEl.textContent = "";
 		if (fillEl) fillEl.style.background = "var(--redBtn, #ef4444)";
+
+		let errBtn = $(`${randomId}_errBtn`);
+		if (!errBtn) {
+			const metaRight = $(`${randomId}`)?.querySelector(".itemMetaRight");
+			if (metaRight) {
+				errBtn = document.createElement("button");
+				errBtn.id = `${randomId}_errBtn`;
+				errBtn.className = "errMetaBtn";
+				errBtn.type = "button";
+				errBtn.title = i18n.__("errorDetails") || "Error Details";
+				errBtn.setAttribute("aria-label", i18n.__("errorDetails") || "Error Details");
+				errBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`;
+				const cmdBtn = $(`${randomId}_cmdMetaBtn`);
+				if (cmdBtn) {
+					cmdBtn.insertAdjacentElement("beforebegin", errBtn);
+				} else {
+					metaRight.appendChild(errBtn);
+				}
+			}
+		}
+		if (errBtn) {
+			errBtn.onclick = () => this._showErrorModal(itemTitle, errorMessage);
+		}
+		let retryBtn = $(`${randomId}_retryBtn`);
+		if (!retryBtn) {
+			const metaRight = $(`${randomId}`)?.querySelector(".itemMetaRight");
+			if (metaRight && failedJob) {
+				retryBtn = document.createElement("button");
+				retryBtn.id = `${randomId}_retryBtn`;
+				retryBtn.className = "errMetaBtn";
+				retryBtn.type = "button";
+				retryBtn.textContent = i18n.__("retry") || "Retry";
+				retryBtn.title = retryBtn.textContent;
+				retryBtn.setAttribute("aria-label", retryBtn.textContent);
+				metaRight.insertBefore(retryBtn, metaRight.firstChild);
+			}
+		}
+		if (retryBtn && failedJob) {
+			retryBtn.onclick = () => {
+				this.state.downloadedItems.delete(randomId);
+				this._updateClearAllButton();
+				if (
+					this.state.currentDownloads < this.state.maxActiveDownloads &&
+					!(this._isChapterJob(failedJob) && this._hasActiveChapterJob())
+				) {
+					this._startDownload(failedJob, randomId);
+				} else {
+					if (statusEl) {
+						statusEl.textContent = i18n.__("queued") || "Queued";
+						statusEl.classList.remove("status-error");
+						statusEl.onclick = null;
+						statusEl.onkeydown = null;
+						statusEl.removeAttribute("role");
+						statusEl.removeAttribute("tabindex");
+						statusEl.removeAttribute("title");
+					}
+					$(`${randomId}_retryBtn`)?.remove();
+					$(`${randomId}_errBtn`)?.remove();
+					this.state.downloadQueue.push({...failedJob, queueId: randomId});
+					this._processQueue();
+				}
+			};
+		}
 		this.state.downloadedItems.add(randomId);
 		this._updateClearAllButton();
-		if (wasActive) {
+		if (isActive) {
 			this._processQueue();
 		}
 	}
@@ -2838,10 +3307,15 @@ class YtDownloaderApp {
 			this.state.downloadOptions.rangeOption = "--download-sections";
 		}
 
-		if ($(CONSTANTS.DOM_IDS.SUB_CHECKED).checked) {
+		if ($(CONSTANTS.DOM_IDS.SUB_CHECKED)?.checked) {
+			const subLang =
+				$(CONSTANTS.DOM_IDS.SUB_LANGUAGE_SELECT)?.value || "all";
+			const subFormat =
+				$(CONSTANTS.DOM_IDS.SUB_FORMAT_SELECT)?.value || "srt";
+			const autoSubsFlag = subLang === "all" ? "" : " --write-auto-subs";
 			this.state.downloadOptions.subs =
-				"--write-subs --sub-format srt/best --convert-subs srt";
-			this.state.downloadOptions.subLangs = "--sub-langs all";
+				`--write-subs${autoSubsFlag} --sub-format ${subFormat}/best --convert-subs ${subFormat}`;
+			this.state.downloadOptions.subLangs = `--sub-langs ${subLang}`;
 		} else {
 			this.state.downloadOptions.subs = "";
 			this.state.downloadOptions.subLangs = "";
@@ -2924,11 +3398,41 @@ class YtDownloaderApp {
 		this._hideInfoPanel();
 		$(CONSTANTS.DOM_IDS.LOADING_WRAPPER).style.display = "flex";
 		this._clearError();
+		const customArgsHome = $("customArgsInputHome");
+		if (customArgsHome) customArgsHome.value = "";
 		$(CONSTANTS.DOM_IDS.VIDEO_FORMAT_SELECT).innerHTML = "";
 		$(CONSTANTS.DOM_IDS.AUDIO_FORMAT_SELECT).innerHTML = "";
 		const noAudioTxt = i18n.__("noAudio");
 		$(CONSTANTS.DOM_IDS.AUDIO_FOR_VIDEO_FORMAT_SELECT).innerHTML =
 			`<option value="none|none">${noAudioTxt}</option>`;
+		if (this.state.videoInfo) {
+			this.state.videoInfo.chapters = [];
+			this.state.videoInfo.subtitles = {};
+			this.state.videoInfo.automatic_captions = {};
+		}
+		const chaptersSec = $(CONSTANTS.DOM_IDS.CHAPTERS_SECTION);
+		if (chaptersSec) {
+			chaptersSec.style.display = "none";
+			const list = $(CONSTANTS.DOM_IDS.CHAPTERS_LIST);
+			if (list) list.innerHTML = "";
+		}
+		const subSelect = $(CONSTANTS.DOM_IDS.SUB_LANGUAGE_SELECT);
+		if (subSelect) {
+			subSelect.innerHTML = `<option value="" disabled selected>${i18n?.__("none") || "No subtitles available"}</option>`;
+			subSelect.disabled = true;
+		}
+		const subBtn = $(CONSTANTS.DOM_IDS.DOWNLOAD_SUBTITLES_BTN);
+		if (subBtn) subBtn.disabled = true;
+		const subBadge = $(CONSTANTS.DOM_IDS.SUBTITLES_BADGE);
+		if (subBadge) {
+			subBadge.textContent = "0";
+			subBadge.style.display = "none";
+		}
+		const subChecked = $(CONSTANTS.DOM_IDS.SUB_CHECKED);
+		if (subChecked) {
+			subChecked.checked = false;
+			subChecked.disabled = true;
+		}
 		const pasteBtn = $(CONSTANTS.DOM_IDS.PASTE_URL_BTN);
 		if (pasteBtn) pasteBtn.disabled = true;
 	}
@@ -3354,7 +3858,380 @@ class YtDownloaderApp {
 		hiddenPanel.style.display = "inline-block";
 		hiddenPanel.classList.remove("scaleUp", "scale", "fade-out");
 		hiddenPanel.classList.add("fade-in");
+		this._renderChaptersUI();
 		this._updateEmptyStateUI();
+	}
+
+	/**
+	 * Renders available chapters if any exist in videoInfo.
+	 */
+	_renderChaptersUI() {
+		const chaptersSection = $(CONSTANTS.DOM_IDS.CHAPTERS_SECTION);
+		const chaptersList = $(CONSTANTS.DOM_IDS.CHAPTERS_LIST);
+		const badge = $(CONSTANTS.DOM_IDS.CHAPTERS_BADGE);
+
+		if (!chaptersSection || !chaptersList) return;
+
+		const chapters = this.state.videoInfo?.chapters;
+		if (!Array.isArray(chapters) || chapters.length === 0) {
+			chaptersSection.style.display = "none";
+			chaptersList.innerHTML = "";
+			return;
+		}
+
+		if (badge) badge.textContent = String(chapters.length);
+		chaptersList.innerHTML = "";
+
+		chapters.forEach((chapter, index) => {
+			const row = document.createElement("label");
+			row.className = "chapter-row";
+			row.htmlFor = `chapter_cb_${index}`;
+
+			const cb = document.createElement("input");
+			cb.type = "checkbox";
+			cb.className = "chapter-cb";
+			cb.id = `chapter_cb_${index}`;
+			cb.dataset.index = String(index);
+			cb.addEventListener("change", () => {
+				row.classList.toggle("selected", cb.checked);
+				this._updateChaptersButtonState();
+			});
+
+			const titleSpan = document.createElement("span");
+			titleSpan.className = "chapter-row-title";
+			const defaultChapterName = (i18n?.__("chapter") || "Chapter").trim();
+			const titleText = chapter.title || `${defaultChapterName} ${index + 1}`;
+			titleSpan.textContent = titleText;
+			titleSpan.title = titleText;
+
+			const timeSpan = document.createElement("span");
+			timeSpan.className = "chapter-row-time";
+			const startSec = Math.max(0, Math.floor(chapter.start_time || 0));
+			const endSec = Math.max(
+				startSec,
+				Math.floor(
+					chapter.end_time || this.state.videoInfo.duration || 0,
+				),
+			);
+			timeSpan.textContent = `${this._formatTime(startSec)} - ${this._formatTime(endSec)}`;
+
+			row.append(cb, titleSpan, timeSpan);
+			chaptersList.appendChild(row);
+		});
+
+		this._updateChaptersButtonState();
+		chaptersSection.style.display = "flex";
+	}
+
+	/**
+	 * Updates the chapter download button label and disabled state.
+	 */
+	_updateChaptersButtonState() {
+		const downloadBtn = $(CONSTANTS.DOM_IDS.DOWNLOAD_CHAPTERS_BTN);
+		if (!downloadBtn) return;
+		const checkedCount = document.querySelectorAll(
+			"#chaptersList .chapter-cb:checked",
+		).length;
+		downloadBtn.disabled = checkedCount === 0;
+		const baseDownloadText =
+			i18n?.__("downloadSelectedChapters") || "Download Selected Chapters";
+		downloadBtn.textContent = `${baseDownloadText} (${checkedCount})`;
+	}
+
+	/**
+	 * Toggles all chapter checkboxes.
+	 * @param {boolean} select
+	 */
+	_toggleAllChapters(select) {
+		const cbs = document.querySelectorAll("#chaptersList .chapter-cb");
+		cbs.forEach((cb) => {
+			cb.checked = select;
+			const row = cb.closest(".chapter-row");
+			if (row) row.classList.toggle("selected", select);
+		});
+		this._updateChaptersButtonState();
+	}
+
+	/**
+	 * Downloads only the selected chapters as individual jobs.
+	 */
+	_downloadSelectedChapters() {
+		const checked = Array.from(
+			document.querySelectorAll("#chaptersList .chapter-cb:checked"),
+		);
+		if (checked.length === 0) return;
+
+		const chapters = this.state.videoInfo.chapters || [];
+		const isAudioTab = $("audioList")?.style.display !== "none";
+		const type = isAudioTab ? "audio" : "video";
+
+		this._updateDownloadOptionsFromUI();
+		this._hideInfoPanel(true);
+
+		const presetQuality = document.getElementById("presetQualitySelect")?.value;
+		const presetFormat = document.getElementById("presetFormatSelect")?.value;
+		const videoFormatVal =
+			$(CONSTANTS.DOM_IDS.VIDEO_FORMAT_SELECT)?.value ||
+			(presetQuality ? presetQuality : "1080");
+		const audioFormatVal =
+			$(CONSTANTS.DOM_IDS.AUDIO_FORMAT_SELECT)?.value ||
+			presetFormat ||
+			"mp3";
+		const extractFormatVal =
+			$(CONSTANTS.DOM_IDS.EXTRACT_SELECTION)?.value ||
+			presetFormat ||
+			"mp3";
+
+		const baseSnapshot = {
+			videoFormat: videoFormatVal,
+			audioForVideoFormat:
+				$(CONSTANTS.DOM_IDS.AUDIO_FOR_VIDEO_FORMAT_SELECT)?.value ||
+				"best",
+			audioFormat: audioFormatVal,
+			extractFormat: extractFormatVal,
+			extractQuality:
+				$(CONSTANTS.DOM_IDS.EXTRACT_QUALITY_SELECT)?.value || "0",
+			outputFormat:
+				$(CONSTANTS.DOM_IDS.HOME_OUTPUT_FORMAT_SELECT)?.value || "auto",
+			compatibleMode:
+				$(CONSTANTS.DOM_IDS.COMPATIBLE_MODE_CHECKED)?.checked || false,
+		};
+
+		const customArgs = this._getCustomArgs();
+
+		checked.forEach((cb) => {
+			const index = parseInt(cb.dataset.index, 10);
+			const chapter = chapters[index];
+			if (!chapter) return;
+
+			const startSec = Math.max(0, Math.floor(chapter.start_time || 0));
+			const endSec = Math.max(
+				startSec,
+				Math.floor(
+					chapter.end_time || this.state.videoInfo.duration || 0,
+				),
+			);
+			const startTimeStr = this._formatTime(startSec);
+			const endTimeStr = this._formatTime(endSec);
+			const chapterNum = index + 1;
+			const defaultChapterName = (i18n?.__("chapter") || "Chapter").trim();
+			const rawTitle =
+				chapter.title?.trim() || `${defaultChapterName} ${chapterNum}`;
+			const escapedDefault = defaultChapterName.replace(
+				/[.*+?^${}()|[\]\\]/g,
+				"\\$&",
+			);
+			const hasIndexPrefix = new RegExp(
+				`^((chapter|${escapedDefault})\\s+0*${chapterNum}|0*${chapterNum})([\\.\\s\\-_:]|$)`,
+				"i",
+			).test(rawTitle);
+			const chapterTitle = hasIndexPrefix
+				? rawTitle
+				: `${chapterNum}. ${rawTitle}`;
+
+			const chapterJob = {
+				type,
+				url: this.state.videoInfo.url,
+				title: `${this.state.videoInfo.title} - ${chapterTitle}`,
+				chapterTitle,
+				chapterIndex: chapterNum,
+				channel: this.state.videoInfo.channel,
+				thumbnail: this.state.videoInfo.thumbnail,
+				duration: Math.max(1, endSec - startSec),
+				infoJsonPath: this.state.videoInfo.infoJsonPath,
+				infoJsonFetchedAt: this.state.videoInfo.infoJsonFetchedAt,
+				options: {
+					...this.state.downloadOptions,
+					rangeOption: "--download-sections",
+					rangeCmd: `*${startTimeStr}-${endTimeStr}`,
+				},
+				isAuto: false,
+				isBatch: false,
+				presetQuality:
+					presetQuality || this.state.batchPreset.quality || "1080",
+				presetFormat:
+					presetFormat ||
+					this.state.batchPreset.format ||
+					(type === "video" ? "mp4" : "mp3"),
+				videoCodec:
+					this.state.preferences?.videoCodec ||
+					localStorage.getItem(
+						CONSTANTS.LOCAL_STORAGE_KEYS.PREFERRED_VIDEO_CODEC,
+					) ||
+					"avc1",
+				uiSnapshot: {...baseSnapshot},
+				customArgs,
+				isChapter: true,
+			};
+
+			if (
+				this.state.currentDownloads < this.state.maxActiveDownloads &&
+				!this._hasActiveChapterJob()
+			) {
+				this._startDownload(chapterJob);
+			} else {
+				this._queueDownload(chapterJob);
+			}
+		});
+	}
+
+	/**
+	 * Populates the subtitles language selector with available subtitles.
+	 * @param {object} [subtitles={}]
+	 * @param {object} [autoCaptions={}]
+	 */
+	_populateSubtitles(subtitles = {}, autoCaptions = {}) {
+		const subSelect = $(CONSTANTS.DOM_IDS.SUB_LANGUAGE_SELECT);
+		const subBtn = $(CONSTANTS.DOM_IDS.DOWNLOAD_SUBTITLES_BTN);
+		const subBadge = $(CONSTANTS.DOM_IDS.SUBTITLES_BADGE);
+		const subChecked = $(CONSTANTS.DOM_IDS.SUB_CHECKED);
+
+		if (!subSelect) return;
+
+		subSelect.innerHTML = "";
+
+		const subs = subtitles || {};
+		const autos = autoCaptions || {};
+		const manualKeys = Object.keys(subs);
+		const autoKeys = Object.keys(autos);
+		const allKeys = Array.from(new Set([...manualKeys, ...autoKeys]));
+
+		if (allKeys.length === 0) {
+			const opt = document.createElement("option");
+			opt.value = "";
+			opt.disabled = true;
+			opt.selected = true;
+			opt.textContent = i18n?.__("none") || "No subtitles available";
+			subSelect.appendChild(opt);
+			subSelect.disabled = true;
+			if (subBtn) subBtn.disabled = true;
+			if (subBadge) {
+				subBadge.textContent = "0";
+				subBadge.style.display = "none";
+			}
+			if (subChecked) {
+				subChecked.checked = false;
+				subChecked.disabled = true;
+			}
+			return;
+		}
+
+		subSelect.disabled = false;
+		if (subBtn) subBtn.disabled = false;
+		if (subChecked) subChecked.disabled = false;
+		if (subBadge) {
+			subBadge.textContent = String(
+				manualKeys.length > 0 ? manualKeys.length : allKeys.length,
+			);
+			subBadge.style.display = "inline-block";
+		}
+
+		let displayNames;
+		try {
+			displayNames = new Intl.DisplayNames(["en"], {type: "language"});
+		} catch (_) {}
+
+		const options = allKeys.map((key) => {
+			const isManual = Boolean(subs[key]);
+			const rawName =
+				(subs[key] && subs[key][0]?.name) ||
+				(autos[key] && autos[key][0]?.name) ||
+				"";
+
+			let label = rawName;
+			if (!label) {
+				try {
+					label = displayNames ? displayNames.of(key) : key;
+				} catch (_) {
+					label = key;
+				}
+			}
+
+			if (!isManual && !label.toLowerCase().includes("auto")) {
+				label = `${label} (auto)`;
+			}
+
+			return {key, label, isManual};
+		});
+
+		options.sort((a, b) => {
+			if (a.isManual !== b.isManual) return a.isManual ? -1 : 1;
+			return a.label.localeCompare(b.label);
+		});
+
+		if (manualKeys.length > 0) {
+			const allOpt = document.createElement("option");
+			allOpt.value = "all";
+			allOpt.textContent =
+				manualKeys.length > 1
+					? `All Subtitles (${manualKeys.length})`
+					: "All Subtitles";
+			subSelect.appendChild(allOpt);
+		}
+
+		options.forEach((item) => {
+			const opt = document.createElement("option");
+			opt.value = item.key;
+			opt.textContent = item.label;
+			subSelect.appendChild(opt);
+		});
+
+		const preferred =
+			options.find((o) => o.key === "en" && o.isManual) ||
+			options.find((o) => o.key.startsWith("en") && o.isManual) ||
+			options.find((o) => o.key === "en") ||
+			options.find((o) => o.isManual) ||
+			options[0];
+
+		if (preferred) {
+			subSelect.value = preferred.key;
+		} else if (manualKeys.length > 0) {
+			subSelect.value = "all";
+		} else if (options[0]) {
+			subSelect.value = options[0].key;
+		}
+	}
+
+	/**
+	 * Downloads only the selected subtitles.
+	 */
+	_downloadSubtitles() {
+		const subSelect = $(CONSTANTS.DOM_IDS.SUB_LANGUAGE_SELECT);
+		const subLang = subSelect?.value;
+		if (!subLang || subSelect.disabled) return;
+		const subFormat = $(CONSTANTS.DOM_IDS.SUB_FORMAT_SELECT)?.value || "srt";
+
+		this._updateDownloadOptionsFromUI();
+		this._hideInfoPanel(true);
+
+		const downloadJob = {
+			type: "subtitles",
+			url: this.state.videoInfo.url,
+			title: this.state.videoInfo.title,
+			channel: this.state.videoInfo.channel,
+			thumbnail: this.state.videoInfo.thumbnail,
+			duration: this.state.videoInfo.duration,
+			infoJsonPath: this.state.videoInfo.infoJsonPath,
+			infoJsonFetchedAt: this.state.videoInfo.infoJsonFetchedAt,
+			options: {
+				...this.state.downloadOptions,
+				rangeCmd: "",
+				rangeOption: "",
+				subLang,
+				subFormat,
+			},
+			uiSnapshot: {
+				subLang,
+				subFormat,
+			},
+			customArgs: this._getCustomArgs(),
+		};
+
+		if (this.state.currentDownloads < this.state.maxActiveDownloads) {
+			this._startDownload(downloadJob);
+		} else {
+			this._queueDownload(downloadJob);
+		}
 	}
 
 	/**
@@ -3487,6 +4364,97 @@ class YtDownloaderApp {
 	}
 
 	/**
+	 * Shows a modal dialog displaying download error details with a one-click copy option.
+	 * @param {string} title The video or task title.
+	 * @param {string} errorMessage The formatted error message.
+	 */
+	_showErrorModal(title, errorMessage) {
+		const existingModal = document.getElementById("errModalBackdrop");
+		if (existingModal) existingModal.remove();
+
+		const safeTitle = escapeHtml(title || "Download Error");
+		const safeErr = escapeHtml(errorMessage || "Unknown error occurred.");
+		const modalHTML = `
+            <div id="errModalBackdrop" class="cmd-modal-backdrop">
+                <div class="cmd-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="errModalTitle">
+                    <div class="cmd-modal-header">
+                        <div class="cmd-modal-title" id="errModalTitle" style="color: var(--redBtn, #ef4444);">
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <line x1="12" y1="8" x2="12" y2="12"></line>
+                                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                            </svg>
+                            <span>${i18n.__("errorDetails") || "Error Details"}</span>
+                        </div>
+                        <button class="cmd-modal-close" id="errModalCloseBtn" aria-label="Close" title="${i18n.__("close") || "Close"}">
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="18" y1="6" x2="6" y2="18"></line>
+                                <line x1="6" y1="6" x2="18" y2="18"></line>
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="cmd-modal-body">
+                        <div style="font-size: 13px; font-weight: 500; opacity: 0.85; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${safeTitle}</div>
+                        <pre class="cmd-code-box err-code-box" id="errCodeText"><code>${safeErr}</code></pre>
+                    </div>
+                    <div class="cmd-modal-footer">
+                        <button class="cmd-modal-btn cmd-modal-btn-close" id="errModalCancelBtn" type="button">${i18n.__("close") || "Close"}</button>
+                        <button class="cmd-modal-btn cmd-modal-btn-copy" id="errModalCopyBtn" type="button">
+                            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                            </svg>
+                            <span id="errModalCopyText">${i18n.__("clickToCopy") || "Copy Error"}</span>
+                        </button>
+                    </div>
+                </div>
+            </div>`;
+
+		document.body.insertAdjacentHTML("beforeend", modalHTML);
+		const backdrop = document.getElementById("errModalBackdrop");
+
+		// Trigger entrance animation
+		requestAnimationFrame(() => {
+			backdrop?.classList.add("active");
+		});
+
+		const closeModal = () => {
+			backdrop?.classList.remove("active");
+			document.removeEventListener("keydown", onKeyDown);
+			setTimeout(() => backdrop?.remove(), 200);
+		};
+
+		const onKeyDown = (e) => {
+			if (e.key === "Escape") {
+				closeModal();
+			}
+		};
+		document.addEventListener("keydown", onKeyDown);
+
+		document.getElementById("errModalCloseBtn")?.addEventListener("click", closeModal);
+		document.getElementById("errModalCancelBtn")?.addEventListener("click", closeModal);
+		backdrop?.addEventListener("click", (e) => {
+			if (e.target === backdrop) closeModal();
+		});
+
+		document.getElementById("errModalCopyBtn")?.addEventListener("click", () => {
+			const clipApi = window.electronAPI?.clipboard || clipboard;
+			const textToCopy = errorMessage || "";
+			if (clipApi) {
+				clipApi.writeText(textToCopy);
+			} else if (navigator?.clipboard?.writeText) {
+				navigator.clipboard.writeText(textToCopy);
+			}
+			const copyTextEl = document.getElementById("errModalCopyText");
+			if (copyTextEl) copyTextEl.textContent = i18n.__("copiedText") || "Copied!";
+			this._showPopup(i18n.__("copiedText") || "Copied text");
+			setTimeout(() => {
+				if (copyTextEl) copyTextEl.textContent = i18n.__("clickToCopy") || "Copy Error";
+			}, 2000);
+		});
+	}
+
+	/**
 	 * Creates the initial UI element for a new download.
 	 * @param {string} randomId The unique ID of the download item element.
 	 * @param {object} job The download job data.
@@ -3514,8 +4482,12 @@ class YtDownloaderApp {
 							: ""
 					}
                     <span class="itemType">${i18n.__(
-						job.type === "video" ? "video" : "audio",
-					)}</span>
+						job.type === "video"
+							? "video"
+							: job.type === "subtitles"
+								? "subtitles"
+								: "audio",
+					)}${job?.chapterTitle ? ` • ${escapeHtml(job.chapterTitle)}` : (job?.options?.rangeCmd ? ` • ${escapeHtml(job.options.rangeCmd.replace("*", ""))}` : "")}</span>
                 </div>
                 <div class="itemTopActions">
                     ${
@@ -3571,6 +4543,11 @@ class YtDownloaderApp {
 			"beforeend",
 			itemHTML,
 		);
+
+		const newItemEl = $(randomId);
+		if (newItemEl) {
+			scrollItemIntoView(newItemEl);
+		}
 
 		$(`${randomId}_close`)?.addEventListener("click", () =>
 			this._cancelDownload(randomId),
@@ -3634,8 +4611,45 @@ class YtDownloaderApp {
 		const fillEl = $(`${randomId}_fill`);
 		if (!fillEl) return;
 
-		if (progress.percent === 100) {
+		const hasValidPercent =
+			typeof progress?.percent === "number" &&
+			Number.isFinite(progress.percent) &&
+			!Number.isNaN(progress.percent);
+		const previousPercent = Number(fillEl.dataset.lastPercent);
+		const startsNextPhase =
+			hasValidPercent &&
+			previousPercent >= 99 &&
+			progress.percent < previousPercent;
+
+		if (startsNextPhase) {
+			const transition = fillEl.style.transition;
+			fillEl.style.transition = "none";
+			fillEl.style.width = "0%";
+			// Commit the reset before applying this phase's first percentage.
+			void fillEl.offsetWidth;
+			fillEl.style.width = `${progress.percent}%`;
+			fillEl.style.transition = transition;
+			fillEl.dataset.lastPercent = String(progress.percent);
+			if (statusEl) {
+				if (progress?.statusText) {
+					statusEl.textContent = progress.statusText;
+				} else {
+					const percentNum = Math.round(progress.percent);
+					statusEl.textContent = `${i18n.__("downloading") || "Downloading..."} ${percentNum}%`;
+				}
+			}
+			if (speedEl) {
+				speedEl.textContent = progress?.currentSpeed
+					? `${progress.currentSpeed}`
+					: "";
+			}
+			ipcRenderer.send("progress", progress.percent / 100);
+			return;
+		}
+
+		if (hasValidPercent && progress.percent === 100) {
 			fillEl.style.width = "100%";
+			fillEl.dataset.lastPercent = "100";
 			if (speedEl) speedEl.textContent = "";
 			if (statusEl) statusEl.textContent = i18n.__("processing") || "Processing...";
 			ipcRenderer.send("progress", 0);
@@ -3643,16 +4657,26 @@ class YtDownloaderApp {
 			return;
 		}
 
-		const percentNum = typeof progress.percent === "number" ? Math.round(progress.percent) : 0;
 		if (statusEl) {
-			statusEl.textContent = `${i18n.__("downloading") || "Downloading..."} ${percentNum}%`;
+			if (progress?.statusText) {
+				statusEl.textContent = progress.statusText;
+			} else if (hasValidPercent) {
+				const percentNum = Math.round(progress.percent);
+				statusEl.textContent = `${i18n.__("downloading") || "Downloading..."} ${percentNum}%`;
+			} else {
+				statusEl.textContent = i18n.__("downloading") || "Downloading...";
+			}
 		}
-		if (speedEl) {
-			speedEl.textContent = progress.currentSpeed ? `${progress.currentSpeed}` : "";
-		}
-		fillEl.style.width = `${progress.percent}%`;
 
-		ipcRenderer.send("progress", progress.percent / 100);
+		if (speedEl) {
+			speedEl.textContent = progress?.currentSpeed ? `${progress.currentSpeed}` : "";
+		}
+
+		if (hasValidPercent) {
+			fillEl.style.width = `${progress.percent}%`;
+			fillEl.dataset.lastPercent = String(progress.percent);
+			ipcRenderer.send("progress", progress.percent / 100);
+		}
 	}
 
 	/**
@@ -3685,9 +4709,24 @@ class YtDownloaderApp {
 			return;
 		}
 
-		const expectedExt = fullPath.includes(".")
-			? fullPath.split(".").pop()
-			: "";
+		if (job?.type === "subtitles") {
+			const targetSubFormat =
+				job?.options?.subFormat || job?.uiSnapshot?.subFormat;
+			if (targetSubFormat) {
+				const convertedPath = fullPath.replace(
+					/\.[^.]+$/,
+					`.${targetSubFormat}`,
+				);
+				if (existsSync(convertedPath) || !existsSync(fullPath)) {
+					fullPath = convertedPath;
+				}
+			}
+		}
+
+		const expectedExt =
+			(job?.type === "subtitles" &&
+				(job?.options?.subFormat || job?.uiSnapshot?.subFormat)) ||
+			(fullPath.includes(".") ? fullPath.split(".").pop() : "");
 
 		// If file doesn't exist at the expected path, attempt to find it with a loose matching strategy
 		if (
@@ -4178,21 +5217,16 @@ class YtDownloaderApp {
 		const pathPicker = document.getElementById("homePathPicker");
 		const hiddenPanel = $(CONSTANTS.DOM_IDS.HIDDEN_PANEL);
 
-		if (mode === "single") {
-			singleBtn?.classList.add("active");
-			multipleBtn?.classList.remove("active");
-			if (singleSec) singleSec.style.display = "block";
-			if (multipleSec) multipleSec.style.display = "none";
-			if (pathPicker) pathPicker.style.display = "inline-flex";
-		} else {
-			multipleBtn?.classList.add("active");
-			singleBtn?.classList.remove("active");
-			if (singleSec) singleSec.style.display = "none";
-			if (multipleSec) multipleSec.style.display = "block";
-			if (pathPicker) pathPicker.style.display = "inline-flex";
-			if (hiddenPanel) hiddenPanel.style.display = "none";
-		}
+		const isSingle = mode === "single";
+		singleBtn?.classList.toggle("active", isSingle);
+		multipleBtn?.classList.toggle("active", !isSingle);
+		if (singleSec) singleSec.hidden = !isSingle;
+		if (multipleSec) multipleSec.hidden = isSingle;
+		if (pathPicker) pathPicker.style.display = "inline-flex";
+		if (!isSingle && hiddenPanel) hiddenPanel.style.display = "none";
 		this._clearError();
+		const customArgsHome = $("customArgsInputHome");
+		if (customArgsHome) customArgsHome.value = "";
 		this._updateAutoModeUI();
 		this._updateEmptyStateUI();
 	}
@@ -4207,14 +5241,7 @@ class YtDownloaderApp {
 			autoBtn.classList.toggle("active", Boolean(this.state.isAutoMode));
 		}
 		if (presetBar) {
-			if (
-				this.state.mode === "multiple" ||
-				(this.state.mode === "single" && this.state.isAutoMode)
-			) {
-				presetBar.style.display = "flex";
-			} else {
-				presetBar.style.display = "none";
-			}
+			presetBar.hidden = this.state.mode !== "multiple" && !this.state.isAutoMode;
 		}
 	}
 
@@ -4267,10 +5294,12 @@ class YtDownloaderApp {
 		);
 		const formatSelect = document.getElementById("presetFormatSelect");
 
-		if (type === "video") {
-			videoBtn?.classList.add("active");
-			audioBtn?.classList.remove("active");
-			if (qualityContainer) qualityContainer.style.display = "flex";
+		const isVideo = type === "video";
+		videoBtn?.classList.toggle("active", isVideo);
+		audioBtn?.classList.toggle("active", !isVideo);
+		if (qualityContainer) qualityContainer.hidden = !isVideo;
+
+		if (isVideo) {
 			if (formatSelect) {
 				formatSelect.innerHTML = `
 					<option value="mp4">MP4</option>
@@ -4280,9 +5309,6 @@ class YtDownloaderApp {
 				this.state.batchPreset.format = "mp4";
 			}
 		} else {
-			audioBtn?.classList.add("active");
-			videoBtn?.classList.remove("active");
-			if (qualityContainer) qualityContainer.style.display = "none";
 			if (formatSelect) {
 				formatSelect.innerHTML = `
 					<option value="mp3">MP3</option>
@@ -4408,17 +5434,24 @@ class YtDownloaderApp {
 						subs: "",
 						subLangs: "",
 					},
+					presetQuality: preset.quality,
+					presetFormat: preset.format,
+					videoCodec:
+						this.state.preferences?.videoCodec ||
+						localStorage.getItem(
+							CONSTANTS.LOCAL_STORAGE_KEYS.PREFERRED_VIDEO_CODEC,
+						) ||
+						"avc1",
 					uiSnapshot: {
 						videoFormat: preset.quality,
 						audioForVideoFormat: "best",
 						audioFormat: preset.format,
 						extractFormat: preset.format,
 						extractQuality: "0",
+						compatibleMode:
+							$(CONSTANTS.DOM_IDS.COMPATIBLE_MODE_CHECKED)?.checked || false,
 					},
-					customArgs:
-						$("customArgsInputHome")?.value?.trim() ||
-						$(CONSTANTS.DOM_IDS.CUSTOM_ARGS_INPUT)?.value?.trim() ||
-						"",
+					customArgs: this._getCustomArgs(),
 				};
 
 				if (
@@ -4493,6 +5526,47 @@ class YtDownloaderApp {
 		}
 
 		return parsed.toString();
+	}
+
+	isPlaylistUrl(rawUrl) {
+		try {
+			const u = new URL(rawUrl);
+			const host = u.hostname.toLowerCase();
+			const path = u.pathname.toLowerCase();
+
+			if (host.includes("youtube.com") || host.includes("youtu.be")) {
+				if (path.includes("/playlist")) return true;
+				if (u.searchParams.has("list")) {
+					const hasVideoId =
+						u.searchParams.has("v") ||
+						(host.includes("youtu.be") && path.length > 1) ||
+						/^\/(shorts|embed|live|v)\/[^/?#]+/i.test(path);
+					return !hasVideoId;
+				}
+				return false;
+			}
+
+			if (host.includes("soundcloud.com") && path.includes("/sets/")) return true;
+			if (path.includes("/playlist/") || path.includes("/album/")) return true;
+		} catch {
+			return false;
+		}
+		return false;
+	}
+
+	_redirectToPlaylist(url) {
+		this._clearError();
+		if (window.switchView) {
+			window.switchView("view-playlist");
+		}
+		if (window.playlistDownloader?.loadPlaylistUrl) {
+			window.playlistDownloader.loadPlaylistUrl(url);
+		}
+		const msg =
+			window.playlistDownloader?.state?.currentMode === "selective"
+				? i18n.__("fetchingPlaylist")
+				: i18n.__("downloadPlaylistButton");
+		this._showPopup(msg);
 	}
 }
 

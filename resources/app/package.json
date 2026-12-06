@@ -5,13 +5,13 @@
 		"yt-dlp-wrap-plus": "^2.5.0"
 	},
 	"name": "ytdownloader",
-	"version": "4.0.2",
+	"version": "4.2.1",
 	"main": "main.js",
 	"scripts": {
 		"start": "electron .",
 		"test": "playwright test",
+		"test:ffmpeg": "node tests/ffmpeg-integration.js",
 		"dist": "electron-builder",
-		"postinstall": "node patch-snap.js",
 		"debug": "electron --inspect=5858 .",
 		"windows": "electron-builder -w",
 		"appx-test": "powershell -ExecutionPolicy Bypass -File ./test-appx.ps1",
@@ -20,6 +20,7 @@
 		"gh-windows": "electron-builder -w --publish=always",
 		"gh-windows-arm64": "electron-builder -w --arm64 -c.win.artifactName=\"${productName}_Win_arm64.${ext}\" --publish=never",
 		"gh-linux": "electron-builder -l --publish=always",
+		"gh-linux-arm64": "electron-builder -l --arm64 -c.linux.artifactName='${productName}_Linux_arm64.${ext}' --publish=always",
 		"gh-mac": "electron-builder -m --publish=always"
 	},
 	"author": {
@@ -36,7 +37,7 @@
 	"description": "Download videos and audios from YouTube and many other sites",
 	"devDependencies": {
 		"@playwright/test": "^1.45.0",
-		"electron": "^30.5.1",
+		"electron": "^44.6.0",
 		"electron-builder": "^26.15.7",
 		"typescript": "^5.3.3"
 	},
@@ -57,8 +58,7 @@
 			"./src/*.js",
 			"./ffmpeg/**/*",
 			"!ffmpeg.patch",
-			"translations",
-			"node*"
+			"translations"
 		],
 		"electronLanguages": [
 			"en-US"
@@ -105,11 +105,22 @@
 			"category": "Utility",
 			"artifactName": "${productName}_Linux.${ext}"
 		},
-		"snap": {
-			"grade": "stable",
-			"base": "core22"
+		"snapcraft": {
+			"base": "core24",
+			"core24": {
+				"grade": "stable",
+				"useLXD": true,
+				"plugs": [
+					"home",
+					"network",
+					"browser-support",
+					"audio-playback",
+					"unity7"
+				]
+			}
 		},
 		"win": {
+			"icon": "resources/icon.ico",
 			"target": [
 				"nsis",
 				"msi",
